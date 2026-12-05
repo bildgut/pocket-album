@@ -3,55 +3,241 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Pocket Album for Immich</title>
-<meta name="description" content="A native iOS client for your own Immich server: 30-day swipe deck, offline albums, favorites and people, photo info sheet with map, and search by people, places and years.">
+<meta name="description" content="Native iOS 26 client for your self-hosted Immich server: Bento &amp; Analog Film Studio, 30-day swipe deck, offline sources, natural search, Files &amp; iMessage extensions.">
+<meta property="og:title" content="Pocket Album for Immich">
+<meta property="og:description" content="Show, search, curate and remix your Immich library natively on iPhone and iPad — with Bento collages, 35mm film frames, offline sources and AirPlay slideshows.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://pocketalbum.app/">
+<meta property="og:image" content="https://pocketalbum.app/screenshots/studio/bento-grid.jpg">
 <link rel="icon" href="assets/symbol.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main>
-  <div class="kopf">
-    <img class="banner hell" src="assets/banner-hell.png" alt="Pocket Album for Immich">
-    <img class="banner dunkel" src="assets/banner-dunkel.png" alt="Pocket Album for Immich">
-    <p class="unter">Unofficial. Not affiliated with or endorsed by the Immich project.</p>
-  </div>
+<main class="home">
+  <header class="kopf">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dunkel.png">
+      <img class="banner" src="assets/banner-hell.png" width="1600" height="440" fetchpriority="high" alt="Pocket Album for Immich">
+    </picture>
+    <div><span class="badge">iOS 26 · iPhone &amp; iPad · SwiftUI · Open Source</span></div>
+    <p class="lead">Your albums and photos from your own <a href="https://immich.app/">Immich</a> server — fast to open, easy to find, ready offline and built with a Bento &amp; Analog Photo Studio on device.</p>
+    <p class="unter">Unofficial community client. Not affiliated with or endorsed by the Immich project.</p>
+    <div class="ctas">
+      <a class="knopf" href="https://testflight.apple.com/join/YW8NumYY">Join the TestFlight beta</a>
+      <a class="knopf zwei" href="https://github.com/bildgut/pocket-album/releases/latest">Latest release</a>
+      <a class="knopf zwei" href="https://github.com/bildgut/pocket-album">Source code</a>
+    </div>
+  </header>
 
-  <p>Your albums and photos from your own <a href="https://immich.app/">Immich</a> server, quick to open, easy to find and still there when you're offline. Pocket Album is a small native iPhone and iPad app written in Swift and SwiftUI.</p>
+  <section aria-labelledby="gallery-heading">
+    <div class="sec-head">
+      <div>
+        <h2 id="gallery-heading">Built for iOS 26, Liquid Glass &amp; speed</h2>
+        <p class="sec-sub">Browse 100K+ photos, long-press to assemble Bento collages, swipe through your last 30 days, or keep whole trips on your phone.</p>
+      </div>
+      <p class="sec-hint">Click any screen to enlarge</p>
+    </div>
 
-  <p style="text-align:center">
-    <a class="knopf" href="https://testflight.apple.com/join/YW8NumYY">Join the beta</a>
-    <a class="knopf zwei" href="https://github.com/bildgut/pocket-album/releases/latest">Latest release</a>
-    <a class="knopf zwei" href="https://github.com/bildgut/pocket-album">Source code</a>
-  </p>
+    <div class="shot-grid">
+      <figure class="shot-item">
+        <button type="button" class="shot-btn" data-lightbox-src="screenshots/2-photos-bento.jpg" data-lightbox-title="Photos Timeline &amp; Bento Selection" data-lightbox-caption="Long-press any photo and tap up to 9 shots to launch the Bento &amp; Photo Studio from the floating Liquid Glass pill.">
+          <img src="screenshots/2-photos-bento.jpg" width="660" height="1435" alt="Photos timeline with numbered selection badges and floating Create Bento pill">
+        </button>
+        <figcaption class="shot-cap"><strong>Photos &amp; Bento Pick</strong>Long-press to select up to 9 shots with numbered tiles.</figcaption>
+      </figure>
 
-  <div class="bilder">
-    <img src="screenshots/1-albums.jpg" alt="Albums with favorites">
-    <img src="screenshots/2-offline.jpg" alt="Keep an album offline">
-    <img src="screenshots/3-explore.jpg" alt="Explore by people and places">
-    <img src="screenshots/4-album.jpg" alt="Album view">
-  </div>
+      <figure class="shot-item">
+        <button type="button" class="shot-btn" data-lightbox-src="screenshots/3-bento-studio.jpg" data-lightbox-title="Bento &amp; Photo Studio" data-lightbox-caption="Live-rendered Bento grids with adaptive spacing, variant switching, direct slot pan/pinch cropping and optional GPS map tile.">
+          <img src="screenshots/3-bento-studio.jpg" width="660" height="1435" alt="Bento &amp; Photo Studio showing a 4-photo Japan Bento collage">
+        </button>
+        <figcaption class="shot-cap"><strong>Bento &amp; Studio</strong>10 design styles, live layout variants and custom crops.</figcaption>
+      </figure>
 
-  <h2>What it does</h2>
-  <ul class="liste">
-    <li><strong>Photos or albums first:</strong> opens on your photos by default, or switch to albums first in Settings</li>
-    <li><strong>30-day swipe deck:</strong> quickly review the last 30 days in a card stack to mark favorites or collect shots for the trash</li>
-    <li><strong>Deliberately offline:</strong> keep albums, favorites, recent days (3–30 days) or chosen people on your device as previews or originals, refreshed in the background</li>
-    <li><strong>Explore:</strong> find photos across your library and shared albums by people, places and years, or just type what you're looking for</li>
-    <li><strong>Photo info &amp; TV slideshow:</strong> inspect camera, lens and map details in the viewer, or run a full-screen slideshow via AirPlay with the phone as the remote</li>
-    <li><strong>No upload, no backup:</strong> talks only to your server and works fine with a read-only API key</li>
-  </ul>
+      <figure class="shot-item">
+        <button type="button" class="shot-btn" data-lightbox-src="screenshots/4-analog-film.jpg" data-lightbox-title="35mm &amp; 120 Analog Film Frames" data-lightbox-caption="Realistic KS-1870 8-hole 35mm strips, 120 medium format &amp; contact sheets with Portra 400, Tri-X 400 or CineStill 800T emulation.">
+          <img src="screenshots/4-analog-film.jpg" width="660" height="1435" alt="Photo Studio in 35mm Kodak Portra 400 mode with sprockets and quartz date stamp">
+        </button>
+        <figcaption class="shot-cap"><strong>Analog Film Look</strong>Portra 400, Tri-X 400 &amp; 800T with grain &amp; quartz date.</figcaption>
+      </figure>
 
-  <h2>What you need</h2>
-  <ul class="liste">
-    <li>An iPhone or iPad with iOS 26 or later</li>
-    <li>An Immich server, version 3.2 or later</li>
-    <li>An API key; the <a href="https://github.com/bildgut/pocket-album#api-key-permissions">README lists the permissions</a></li>
-  </ul>
+      <figure class="shot-item">
+        <button type="button" class="shot-btn" data-lightbox-src="screenshots/6-swipe-deck.jpg" data-lightbox-title="30-Day Swipe Deck" data-lightbox-caption="Review recent shots in a fast card stack: swipe right to favorite or keep, swipe left to skip or mark for trash.">
+          <img src="screenshots/6-swipe-deck.jpg" width="660" height="1435" alt="30-day Swipe Deck card stack showing an airport scene in Incheon">
+        </button>
+        <figcaption class="shot-cap"><strong>30-Day Swipe Deck</strong>Favorite highlights or clear clutter in a quick card stack.</figcaption>
+      </figure>
+
+      <figure class="shot-item">
+        <button type="button" class="shot-btn" data-lightbox-src="screenshots/5-explore.jpg" data-lightbox-title="Explore &amp; Natural Search" data-lightbox-caption="Type “Anna 2019, beach, Italy” or jump right in via People, Places, Years and the 30-day Swipe Deck.">
+          <img src="screenshots/5-explore.jpg" width="660" height="1435" loading="lazy" alt="Explore tab with natural search bar, Review 30 Days card, People and Places">
+        </button>
+        <figcaption class="shot-cap"><strong>Explore</strong>Search naturally or browse by People, Places and Years.</figcaption>
+      </figure>
+
+      <figure class="shot-item">
+        <button type="button" class="shot-btn" data-lightbox-src="screenshots/7-offline.jpg" data-lightbox-title="Prioritized Offline Sources" data-lightbox-caption="Keep Favorites, Recent Days (3–30 days), chosen People and Albums on device as previews or originals — drag to set download priority.">
+          <img src="screenshots/7-offline.jpg" width="660" height="1435" loading="lazy" alt="Offline sources screen showing Favorites, Recent Days, Mia and Japan 2019 with storage totals">
+        </button>
+        <figcaption class="shot-cap"><strong>Offline Sources</strong>Drag Favorites, People, Recent Days &amp; Albums into order.</figcaption>
+      </figure>
+
+      <figure class="shot-item">
+        <button type="button" class="shot-btn" data-lightbox-src="screenshots/1-albums.jpg" data-lightbox-title="Albums &amp; Search" data-lightbox-caption="Your own and shared albums with Favorites pinned at top, offline status badges and instant album search.">
+          <img src="screenshots/1-albums.jpg" width="660" height="1435" loading="lazy" alt="Albums tab with Search Albums, Favorites and My Albums grid">
+        </button>
+        <figcaption class="shot-cap"><strong>Albums &amp; Favorites</strong>Own and shared albums with instant offline status badges.</figcaption>
+      </figure>
+
+      <figure class="shot-item">
+        <button type="button" class="shot-btn" data-lightbox-src="screenshots/8-viewer-info.jpg" data-lightbox-title="Photo Info &amp; Apple Maps" data-lightbox-caption="Inspect capture date, camera, lens, exposure settings, file size and an interactive map pin right inside the viewer.">
+          <img src="screenshots/8-viewer-info.jpg" width="660" height="1435" loading="lazy" alt="Photo Info sheet displaying Canon EOS 7D EXIF settings and Apple Maps pin for Miyajima, Japan">
+        </button>
+        <figcaption class="shot-cap"><strong>EXIF &amp; Map Sheet</strong>Camera, lens, exposure and location map in one tap.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="studio-band" aria-labelledby="studio-heading">
+    <div class="studio-head">
+      <span class="studio-eyebrow">New in 0.11 · On-Device Rendering</span>
+      <h2 id="studio-heading">Bento &amp; Photo Studio</h2>
+      <p>Turn a single shot or up to 9 photos into print-ready Bento collages, EXIF gallery mats, 35mm &amp; 120 film strips, contact sheets, Polaroid tables or seamless 5-slide carousels — rendered locally in CoreGraphics &amp; Vision with zero cloud uploads.</p>
+    </div>
+
+    <ul class="style-pills" aria-label="Included studio styles">
+      <li class="accent">Bento Grid</li>
+      <li>EXIF Gallery</li>
+      <li>Magazine Cover</li>
+      <li>Color Swatch</li>
+      <li class="accent">35mm Film (Portra · Tri-X · 800T)</li>
+      <li>120 Medium Format</li>
+      <li>Contact Sheet</li>
+      <li>Cinema Strip</li>
+      <li>Polaroid Table</li>
+      <li>5-Slide Carousel</li>
+    </ul>
+
+    <div class="studio-grid">
+      <figure class="studio-card">
+        <button type="button" class="studio-btn" data-lightbox-src="screenshots/studio/bento-grid.jpg" data-lightbox-title="Export: Bento Grid (Editorial)" data-lightbox-caption="4-photo Bento Grid rendered by Pocket Album with automatic Vision saliency framing, Editorial paper palette and album metadata.">
+          <img src="screenshots/studio/bento-grid.jpg" width="800" height="1000" loading="lazy" alt="Bento Grid collage export titled Japan 2019 with four travel photos">
+        </button>
+        <figcaption class="studio-cap"><strong>Bento Grid</strong>Multi-photo layouts with adaptive themes &amp; map tiles.</figcaption>
+      </figure>
+
+      <figure class="studio-card">
+        <button type="button" class="studio-btn" data-lightbox-src="screenshots/studio/analog-35mm.jpg" data-lightbox-title="Export: 35mm Kodak Portra 400" data-lightbox-caption="Authentic 8-hole KS-1870 film gate, emulsion halation, DX edge markings and subtle quartz date stamp.">
+          <img src="screenshots/studio/analog-35mm.jpg" width="800" height="1000" loading="lazy" alt="35mm Kodak Portra 400 film strip export of a Kyoto pagoda">
+        </button>
+        <figcaption class="studio-cap"><strong>35mm Portra 400</strong>Sprockets, grain, halation &amp; quartz date stamp.</figcaption>
+      </figure>
+
+      <figure class="studio-card">
+        <button type="button" class="studio-btn" data-lightbox-src="screenshots/studio/exif-gallery.jpg" data-lightbox-title="Export: EXIF Gallery Frame" data-lightbox-caption="Museum passepartout typography pulling camera body, lens, focal length, aperture, shutter speed and ISO directly from EXIF.">
+          <img src="screenshots/studio/exif-gallery.jpg" width="800" height="1000" loading="lazy" alt="EXIF Gallery Frame export showing a Kyoto house with Leica Q3 camera metadata">
+        </button>
+        <figcaption class="studio-cap"><strong>EXIF Gallery</strong>Gallery mat with automatic camera &amp; exposure footer.</figcaption>
+      </figure>
+
+      <figure class="studio-card">
+        <button type="button" class="studio-btn" data-lightbox-src="screenshots/studio/polaroid-table.jpg" data-lightbox-title="Export: Polaroid Table" data-lightbox-caption="Tactile scrapbook arrangement with natural paper shadows, washi tape accents and customizable captions.">
+          <img src="screenshots/studio/polaroid-table.jpg" width="800" height="1000" loading="lazy" alt="Polaroid Table scrapbook collage export titled Field Notes Japan 2019">
+        </button>
+        <figcaption class="studio-cap"><strong>Polaroid Table</strong>Tilted instant prints taped onto warm editorial paper.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section aria-labelledby="features-heading">
+    <div class="sec-head">
+      <div>
+        <h2 id="features-heading">Everything else Pocket Album does</h2>
+        <p class="sec-sub">No backup, no upload clutter — just showing, finding and sharing your library natively alongside the official Immich app.</p>
+      </div>
+    </div>
+
+    <div class="features-grid">
+      <article class="feature-card">
+        <span class="feature-tag">Create &amp; Share</span>
+        <h3>Bento &amp; Photo Studio</h3>
+        <p>Long-press any photo in Photos, Albums or Explore to select 1–9 shots. Tweak layouts, pan &amp; pinch crops inside each slot, extract photo-adaptive color themes, or export directly to Messages and Share Sheet.</p>
+      </article>
+
+      <article class="feature-card">
+        <span class="feature-tag">Travel Ready</span>
+        <h3>Deliberately Offline</h3>
+        <p>Keep Favorites, Recent Days (3–30 days), selected People or whole Albums on your device as space-saving Previews or Originals. Reorder source priority by dragging, track progress and inspect the Download Log.</p>
+      </article>
+
+      <article class="feature-card">
+        <span class="feature-tag">Find &amp; Curate</span>
+        <h3>Explore &amp; 30-Day Swipe Deck</h3>
+        <p>Search naturally across your library and shared albums (“Anna 2019”, “Italy last summer”, “beach”), filter by People, Places and Years, or breeze through the last 30 days in the Swipe Deck.</p>
+      </article>
+
+      <article class="feature-card">
+        <span class="feature-tag">Playback &amp; TV</span>
+        <h3>In-Place Viewer, Live Photos &amp; AirPlay</h3>
+        <p>Smooth grid-to-fullscreen transitions, Live Photo playback, pinch-zoomable video scrubbing, EXIF + Apple Maps sheet, and full-screen AirPlay / external display slideshows using your iPhone as the remote.</p>
+      </article>
+
+      <article class="feature-card">
+        <span class="feature-tag">iOS Integration</span>
+        <h3>Files App &amp; iMessage Built In</h3>
+        <p>Browse your Immich albums directly inside the Apple Files app via <code>PocketAlbumFileProvider</code>, and design or send Bento collages and photos right inside Messages without switching apps.</p>
+      </article>
+
+      <article class="feature-card">
+        <span class="feature-tag">Privacy &amp; Auth</span>
+        <h3>Direct, Private &amp; Flexible Sign-In</h3>
+        <p>Talks only to your server — no analytics, no tracking. Connect via API key (even read-only), one-time password login, or OAuth / OIDC &amp; Passkey, and create Immich Shared Links on the fly.</p>
+      </article>
+    </div>
+  </section>
+
+  <section aria-labelledby="requirements-heading">
+    <div class="two-col">
+      <div class="karte">
+        <h2 id="requirements-heading">What you need</h2>
+        <ul class="liste">
+          <li>An iPhone or iPad running <strong>iOS 26</strong> or later</li>
+          <li>A self-hosted <strong>Immich server</strong>, v3.2 or later</li>
+          <li>An API key, password login or OAuth/OIDC — see <a href="https://github.com/bildgut/pocket-album#api-key-permissions">API key permissions</a></li>
+        </ul>
+      </div>
+
+      <div class="karte">
+        <h2>Open source &amp; beta</h2>
+        <ul class="liste">
+          <li>Written in Swift 6, SwiftUI and SwiftData with Nuke image caching</li>
+          <li>Available free via <a href="https://testflight.apple.com/join/YW8NumYY">public TestFlight beta</a></li>
+          <li>Bug reports and ideas welcome on <a href="https://github.com/bildgut/pocket-album/issues">GitHub Issues</a></li>
+        </ul>
+      </div>
+    </div>
+  </section>
 
   <footer>
     <a href="privacy/">Privacy</a> · <a href="support/">Support</a> · <a href="imprint/">Legal Notice</a> · <a href="https://github.com/bildgut/pocket-album">GitHub</a><br>
-    Photos of people in the screenshots are from <a href="https://www.pexels.com">Pexels</a>.
+    Demo photos and portraits in the screenshots are from <a href="https://www.pexels.com">Pexels</a>.
   </footer>
 </main>
+
+<dialog id="lightbox" closedby="any" aria-labelledby="lightbox-title">
+  <div class="lb-bar">
+    <h1 id="lightbox-title" class="lb-title"><span data-lb-title></span><span class="lb-count" data-lb-count></span></h1>
+    <button type="button" class="lb-close" data-lb-close aria-label="Close preview">×</button>
+  </div>
+  <div class="lb-stage">
+    <button type="button" class="lb-nav" data-lb-prev aria-label="Previous image">‹</button>
+    <img src="" alt="" data-lb-img>
+    <button type="button" class="lb-nav" data-lb-next aria-label="Next image">›</button>
+  </div>
+  <p class="lb-caption" data-lb-caption></p>
+</dialog>
+
+<script src="lightbox.js" defer></script>
 </body>
 </html>

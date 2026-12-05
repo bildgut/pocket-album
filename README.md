@@ -14,10 +14,22 @@ Pocket Album is a native iOS client written in Swift, SwiftUI and SwiftData.
 > Unofficial. Pocket Album is not affiliated with or endorsed by the Immich project.
 
 <p align="center">
-  <img src="docs/screenshots/1-albums.jpg" width="200" alt="Albums with favorites">
-  <img src="docs/screenshots/2-offline.jpg" width="200" alt="Keep an album offline">
-  <img src="docs/screenshots/3-explore.jpg" width="200" alt="Explore by people and places">
-  <img src="docs/screenshots/4-album.jpg" width="200" alt="Album view">
+  <img src="docs/screenshots/2-photos-bento.jpg" width="180" alt="Photos with Bento collage selection">
+  <img src="docs/screenshots/3-bento-studio.jpg" width="180" alt="Bento & Photo Studio">
+  <img src="docs/screenshots/4-analog-film.jpg" width="180" alt="35mm Kodak Portra 400 Film Studio">
+  <img src="docs/screenshots/6-swipe-deck.jpg" width="180" alt="30-day swipe deck">
+</p>
+<p align="center">
+  <img src="docs/screenshots/5-explore.jpg" width="180" alt="Explore by people and places">
+  <img src="docs/screenshots/7-offline.jpg" width="180" alt="Prioritized offline sources">
+  <img src="docs/screenshots/1-albums.jpg" width="180" alt="Albums with favorites">
+  <img src="docs/screenshots/8-viewer-info.jpg" width="180" alt="Photo info sheet with EXIF and Apple Maps">
+</p>
+<p align="center">
+  <img src="docs/screenshots/studio/bento-grid.jpg" width="180" alt="Bento Grid Studio export">
+  <img src="docs/screenshots/studio/analog-35mm.jpg" width="180" alt="35mm Portra 400 Studio export">
+  <img src="docs/screenshots/studio/exif-gallery.jpg" width="180" alt="EXIF Gallery Studio export">
+  <img src="docs/screenshots/studio/polaroid-table.jpg" width="180" alt="Polaroid Table Studio export">
 </p>
 
 <sub>Screenshots use a demo server. Photos of people are from <a href="https://www.pexels.com">Pexels</a>.</sub>
@@ -43,24 +55,25 @@ It runs happily next to the official app on the same phone and server.
 
 ## Features
 
-- **Albums** — your own and shared albums; keep any album on the phone for offline viewing
+- **Bento & Photo Studio** — long-press up to 9 photos in Photos, Albums, or Explore to create Bento Grids, EXIF Gallery frames, Magazine covers, Color Swatches, 35mm & 120 Analog Film frames (Portra 400, Tri-X 400, 800T), Contact Sheets, Cinema Strips, Polaroid Tables, or 2–5 slide Carousels — rendered on-device in CoreGraphics & Vision
+- **Albums** — your own and shared albums with search; keep any album on the phone for offline viewing
 - **Offline sources** — besides albums, keep your favorites, the last 3–30 days or chosen people
   on the phone (people are picked from a grid of faces); drag the sources into the order they
   should load. A progress bar shows what is still coming, downloads refresh in the background
   as far as iOS allows, and *Settings → Offline → Download Log* helps when a slow connection
   makes them stall
-- **Photos** — your whole library, grouped by day, filterable by photos/videos, plus a 30-day swipe deck to quickly favorite photos or collect shots for the trash
+- **Photos** — your whole library, grouped by day with a Liquid Glass date scroller and pinch-to-resize grid, filterable by photos/videos, plus a 30-day swipe deck to quickly favorite photos or collect shots for the trash
 - **Explore**
   - search that understands people, years, time spans (“last summer”, “since 2020”),
     countries (also in German), cities, “videos” and “favorites”; anything else goes to
     Immich's smart search (CLIP)
   - recent searches, your most photographed people, countries and years as entry points
   - combine freely: country + year + people, refine with city, year and people chips
-- **Viewer** — pinch to zoom, video playback, favorite, move to trash, and an info sheet with
-  date, camera, exposure, file data and a map of where the photo was taken
+- **Viewer** — smooth in-place grid transitions, Live Photos, pinch-to-zoom video playback with Liquid Glass scrubber, favorite, move to trash, Shared Links, and an info sheet with date, camera, exposure, file data and a map of where the photo was taken
+- **Files & iMessage extensions** — browse Immich albums inside the Apple Files app (`PocketAlbumFileProvider`) and create or send Bento collages directly inside Messages (`PocketAlbumMessages`)
 - **Slideshow** — also on AirPlay / an external display, with the phone as remote
 - **Guided setup** — animated intro, live server check, API key check that shows what the key
-  may do, or sign in once and let the app create its own key
+  may do, password login, or OAuth / OIDC & Passkey sign-in
 - English and German, light and dark mode, an app icon that follows the system look (light, dark, tinted, clear)
 
 ### Smart Albums (optional)

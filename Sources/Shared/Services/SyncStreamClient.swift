@@ -416,11 +416,13 @@ struct SyncAssetExif: Decodable, Sendable {
     /// EXIF-Orientierung 1–8. Immich liefert sie als Zahl **oder** als Zeichenkette,
     /// je nachdem, was im Bild stand — deshalb von Hand dekodiert.
     let orientation: Int?
+    /// Sterne-Bewertung 0–5 (oder `nil`, falls nicht gesetzt).
+    let rating: Int?
 
     enum CodingKeys: String, CodingKey {
         case assetId, city, state, country, latitude, longitude, make, model, lensModel
         case fNumber, focalLength, iso, exposureTime, fileSizeInByte
-        case exifImageWidth, exifImageHeight, orientation
+        case exifImageWidth, exifImageHeight, orientation, rating
     }
 
     init(from decoder: Decoder) throws {
@@ -441,6 +443,7 @@ struct SyncAssetExif: Decodable, Sendable {
         fileSizeInByte = try c.decodeIfPresent(Int.self, forKey: .fileSizeInByte)
         exifImageWidth = try c.decodeIfPresent(Int.self, forKey: .exifImageWidth)
         exifImageHeight = try c.decodeIfPresent(Int.self, forKey: .exifImageHeight)
+        rating = try c.decodeIfPresent(Int.self, forKey: .rating)
 
         if let zahl = try? c.decodeIfPresent(Int.self, forKey: .orientation) {
             orientation = zahl
@@ -453,7 +456,7 @@ struct SyncAssetExif: Decodable, Sendable {
 
     /// Ausgeschrieben, weil der eigene `init(from:)` den synthetisierten
     /// Memberwise-Initialisierer verdrängt. Die Vorgaben halten bestehende
-    /// Aufrufstellen unverändert; `orientation` ist neu und deshalb optional.
+    /// Aufrufstellen unverändert; `orientation` und `rating` sind optional.
     init(
         assetId: String,
         city: String? = nil,
@@ -471,7 +474,8 @@ struct SyncAssetExif: Decodable, Sendable {
         fileSizeInByte: Int? = nil,
         exifImageWidth: Int? = nil,
         exifImageHeight: Int? = nil,
-        orientation: Int? = nil
+        orientation: Int? = nil,
+        rating: Int? = nil
     ) {
         self.assetId = assetId
         self.city = city
@@ -490,6 +494,7 @@ struct SyncAssetExif: Decodable, Sendable {
         self.exifImageWidth = exifImageWidth
         self.exifImageHeight = exifImageHeight
         self.orientation = orientation
+        self.rating = rating
     }
 }
 

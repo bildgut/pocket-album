@@ -107,6 +107,10 @@ final class PhonePhotoFeed {
     /// Dasselbe, nach Tagen gruppiert — was das Raster zeichnet.
     private(set) var abschnitte: [PhoneFeedAbschnitt] = []
 
+    /// Vorberechnete Sektionen für `PhoneDateScroller`, nur bei Bestandänderungen aktualisiert.
+    private(set) var scrollerSections: [PhoneDateScrollerSection] = []
+    private(set) var scrollerRevision: Int = 0
+
     /// Läuft gerade ein Abruf? Trägt sowohl die Sperre gegen Mehrfachläufe als
     /// auch den Spinner am Rasterfuß.
     private(set) var laedt = false
@@ -278,6 +282,8 @@ final class PhonePhotoFeed {
         gesehen = []
         eintraege = []
         abschnitte = []
+        scrollerSections = []
+        scrollerRevision &+= 1
         // Die Abweichungen gehören zu den weggeworfenen Assets: Was der Server
         // jetzt liefert, trägt den aktuellen Stern selbst. Sie stehen zu
         // lassen, hieße einen inzwischen anderswo entfernten Stern hier
@@ -426,7 +432,7 @@ final class PhonePhotoFeed {
                 guard !ungesehene.isEmpty else { continue }
 
                 assets.append(contentsOf: ungesehene)
-                await neuGruppieren(meinLauf: meineGeneration)
+                await fuegeHinzuInkrementell(ungesehene, meinLauf: meineGeneration)
             } catch {
                 // Nicht verschlucken: Die Ansicht zeigt `fehler` als
                 // Vollflächen-Zustand (noch nichts geladen) oder als Fußzeile
@@ -489,48 +495,190 @@ final class PhonePhotoFeed {
         nextCursor == nil || nextCursor?.isEmpty == true
     }
 
-    /// Baut Abschnitte und flache Liste aus **allen** Rohassets neu. Über die
-    /// gesamte Liste statt nur über die neue Seite, siehe Kommentar an `assets`.
-    ///
-    /// **Bekannte Grenze:** Das ist O(n) je Seite, über die Mediathek also
-    /// O(n²) — und es läuft auf dem MainActor. Gemessen bleibt es bis etwa
-    /// 10 000 Kacheln flüssig; diese Mediathek hat rund 165 000 Assets, also
-    /// gut 800 Seiten, deren letzte über alles bisherige liefe. Tiefer im Feld
-    /// ist mit Rucklern je Seitenwechsel zu rechnen. Der Ausweg wäre, nur den
-    /// jeweils letzten Tagesabschnitt anzuhängen statt alles neu zu bauen.
-    ///
-    /// **Genau das geht seit der Umstellung auf die fotoeigene Ortszeit
-    /// schlechter, nicht besser** — die frühere Fassung dieses Kommentars sagte
-    /// das Gegenteil und wäre irreführend geworden. Mit der alten, festen Zone
-    /// war der Tagesschlüssel eine monotone Funktion der UTC-Zeit: Weil der
-    /// Server absteigend nach UTC liefert, konnte eine spätere Seite nur
-    /// *unten* anbauen. Mit der Ortszeit gilt das nicht mehr — die Zonen der
-    /// Welt spannen 26 Stunden, eine spätere Seite kann also einen Tag tragen,
-    /// der **über** bereits gezeichnete Abschnitte gehört. Anhängen allein
-    /// genügt dafür nicht; es bräuchte ein Einsortieren.
-    ///
-    /// Daraus folgt eine Verhaltensänderung, die man kennen sollte: Beim
-    /// Nachladen kann ein Abschnitt oberhalb sichtbarer Abschnitte erscheinen,
-    /// der Reiter also unter dem Finger springen. Kaputt geht dabei nichts —
-    /// `neuGruppieren` baut alles neu, kein `flachIndex` verliert seinen Bezug.
-    /// In einer überwiegend deutschen Mediathek tritt es praktisch nie auf, an
-    /// einer Seitengrenze einer Reise-Mediathek schon.
+    struct IncrementalMergeResult: Sendable {
+        let eintraege: [PhoneAlbumGridEintrag]
+        let abschnitte: [PhoneFeedAbschnitt]
+        let scrollerSections: [PhoneDateScrollerSection]
+    }
+
+    /// Fügt eine neue Seite inkrementell in bestehende Tagesabschnitte ein ($O(P)$ statt $O(N^2)$),
+    /// hält absteigende Datumsordnung auch bei Zeitzonensprüngen ein und passt `flachIndex` nur
+    /// ab dem ersten geänderten Abschnitt nach hinten an.
+    nonisolated static func mergeIncremental(
+        existingAbschnitte: [PhoneFeedAbschnitt],
+        existingEintraege: [PhoneAlbumGridEintrag],
+        existingScrollerSections: [PhoneDateScrollerSection],
+        newAssets: [Asset],
+        favoritenAenderungen: [String: Bool],
+        bildsuche: Bool,
+        bildsucheTitel: String
+    ) -> IncrementalMergeResult? {
+        let deltaTage = bildsuche
+            ? PhotoFeedGrouping.inReihenfolge(assets: newAssets, titel: bildsucheTitel)
+            : PhotoFeedGrouping.build(assets: newAssets)
+        guard !deltaTage.isEmpty else { return nil }
+
+        var mergedAbschnitte = existingAbschnitte
+        var mergedScroller = existingScrollerSections
+        var earliestDirty = mergedAbschnitte.count
+
+        for tag in deltaTage {
+            let neueEintraege = tag.assets.map { asset in
+                let eintrag = PhoneAlbumGridEintrag(asset: asset)
+                if let stern = favoritenAenderungen[asset.id] {
+                    return eintrag.mitFavorit(stern)
+                }
+                return eintrag
+            }
+            let neueKacheln = neueEintraege.map { PhoneFeedKachel(flachIndex: 0, eintrag: $0) }
+            let neueIds = neueEintraege.map(\.id)
+
+            if bildsuche {
+                if let first = mergedAbschnitte.indices.first {
+                    let combinedKacheln = mergedAbschnitte[first].kacheln + neueKacheln
+                    mergedAbschnitte[first] = PhoneFeedAbschnitt(
+                        id: mergedAbschnitte[first].id,
+                        titel: mergedAbschnitte[first].titel,
+                        kacheln: combinedKacheln
+                    )
+                    mergedScroller[first] = PhoneDateScrollerSection(
+                        id: mergedScroller[first].id,
+                        bucket: mergedScroller[first].bucket,
+                        assetIds: mergedScroller[first].assetIds + neueIds
+                    )
+                    earliestDirty = min(earliestDirty, first)
+                } else {
+                    mergedAbschnitte.append(PhoneFeedAbschnitt(id: tag.id, titel: tag.title, kacheln: neueKacheln))
+                    mergedScroller.append(PhoneDateScrollerSection(id: tag.id, bucket: tag.id, assetIds: neueIds))
+                    earliestDirty = min(earliestDirty, mergedAbschnitte.count - 1)
+                }
+                continue
+            }
+
+            if let lastIdx = mergedAbschnitte.indices.last {
+                let lastId = mergedAbschnitte[lastIdx].id
+                if lastId == tag.id {
+                    mergedAbschnitte[lastIdx] = PhoneFeedAbschnitt(
+                        id: lastId,
+                        titel: mergedAbschnitte[lastIdx].titel,
+                        kacheln: mergedAbschnitte[lastIdx].kacheln + neueKacheln
+                    )
+                    mergedScroller[lastIdx] = PhoneDateScrollerSection(
+                        id: mergedScroller[lastIdx].id,
+                        bucket: mergedScroller[lastIdx].bucket,
+                        assetIds: mergedScroller[lastIdx].assetIds + neueIds
+                    )
+                    earliestDirty = min(earliestDirty, lastIdx)
+                    continue
+                } else if lastId > tag.id {
+                    mergedAbschnitte.append(PhoneFeedAbschnitt(id: tag.id, titel: tag.title, kacheln: neueKacheln))
+                    mergedScroller.append(PhoneDateScrollerSection(id: tag.id, bucket: tag.id, assetIds: neueIds))
+                    earliestDirty = min(earliestDirty, mergedAbschnitte.count - 1)
+                    continue
+                }
+            }
+
+            // Seltener Zeitzonen-Sprung (oder erste Seite): richtige Position von hinten suchen.
+            var insertIdx = mergedAbschnitte.count
+            while insertIdx > 0 && mergedAbschnitte[insertIdx - 1].id < tag.id {
+                insertIdx -= 1
+            }
+            if insertIdx > 0 && mergedAbschnitte[insertIdx - 1].id == tag.id {
+                let targetIdx = insertIdx - 1
+                mergedAbschnitte[targetIdx] = PhoneFeedAbschnitt(
+                    id: mergedAbschnitte[targetIdx].id,
+                    titel: mergedAbschnitte[targetIdx].titel,
+                    kacheln: mergedAbschnitte[targetIdx].kacheln + neueKacheln
+                )
+                mergedScroller[targetIdx] = PhoneDateScrollerSection(
+                    id: mergedScroller[targetIdx].id,
+                    bucket: mergedScroller[targetIdx].bucket,
+                    assetIds: mergedScroller[targetIdx].assetIds + neueIds
+                )
+                earliestDirty = min(earliestDirty, targetIdx)
+            } else {
+                mergedAbschnitte.insert(
+                    PhoneFeedAbschnitt(id: tag.id, titel: tag.title, kacheln: neueKacheln),
+                    at: insertIdx
+                )
+                mergedScroller.insert(
+                    PhoneDateScrollerSection(id: tag.id, bucket: tag.id, assetIds: neueIds),
+                    at: insertIdx
+                )
+                earliestDirty = min(earliestDirty, insertIdx)
+            }
+        }
+
+        let cleanPrefixCount: Int
+        if earliestDirty >= existingAbschnitte.count {
+            cleanPrefixCount = existingEintraege.count
+        } else {
+            cleanPrefixCount = mergedAbschnitte[..<earliestDirty].reduce(0) { $0 + $1.kacheln.count }
+        }
+
+        var mergedEintraege = Array(existingEintraege.prefix(cleanPrefixCount))
+        let tailCount = mergedAbschnitte[earliestDirty...].reduce(0) { $0 + $1.kacheln.count }
+        mergedEintraege.reserveCapacity(cleanPrefixCount + tailCount)
+
+        for secIdx in earliestDirty..<mergedAbschnitte.count {
+            var reindexed: [PhoneFeedKachel] = []
+            reindexed.reserveCapacity(mergedAbschnitte[secIdx].kacheln.count)
+            for kachel in mergedAbschnitte[secIdx].kacheln {
+                let idx = mergedEintraege.count
+                mergedEintraege.append(kachel.eintrag)
+                reindexed.append(PhoneFeedKachel(flachIndex: idx, eintrag: kachel.eintrag))
+            }
+            mergedAbschnitte[secIdx] = PhoneFeedAbschnitt(
+                id: mergedAbschnitte[secIdx].id,
+                titel: mergedAbschnitte[secIdx].titel,
+                kacheln: reindexed
+            )
+        }
+
+        return IncrementalMergeResult(
+            eintraege: mergedEintraege,
+            abschnitte: mergedAbschnitte,
+            scrollerSections: mergedScroller
+        )
+    }
+
+    private func fuegeHinzuInkrementell(_ neueAssets: [Asset], meinLauf: UInt64) async {
+        gruppierNummer &+= 1
+        let meineNummer = gruppierNummer
+        let signpostID = OSSignpostID(log: AppLogger.dataPerf)
+        os_signpost(.begin, log: AppLogger.dataPerf, name: "PhoneFeedGruppieren", signpostID: signpostID,
+                    "+%d Assets (gesamt %d)", neueAssets.count, assets.count)
+        defer { os_signpost(.end, log: AppLogger.dataPerf, name: "PhoneFeedGruppieren", signpostID: signpostID) }
+
+        let oldAbschnitte = abschnitte
+        let oldEintraege = eintraege
+        let oldScroller = scrollerSections
+        let sterne = favoritenAenderungen
+        let bildsuche = !auswahl.freitext.isEmpty
+        let bildsucheTitel = String(localized: "Best Matches")
+
+        let ergebnis = await Task.detached(priority: .userInitiated) {
+            Self.mergeIncremental(
+                existingAbschnitte: oldAbschnitte,
+                existingEintraege: oldEintraege,
+                existingScrollerSections: oldScroller,
+                newAssets: neueAssets,
+                favoritenAenderungen: sterne,
+                bildsuche: bildsuche,
+                bildsucheTitel: bildsucheTitel
+            )
+        }.value
+
+        if let vorUebernahmeHaken { await vorUebernahmeHaken() }
+        guard meinLauf == generation, meineNummer == gruppierNummer, let ergebnis else { return }
+        eintraege = ergebnis.eintraege
+        abschnitte = ergebnis.abschnitte
+        scrollerSections = ergebnis.scrollerSections
+        scrollerRevision &+= 1
+    }
+
+    /// Baut Abschnitte und flache Liste aus **allen** Rohassets neu (z. B. nach `entferne`).
     private func neuGruppieren(meinLauf: UInt64) async {
-        // Die Rechnung läuft **neben** dem Hauptthread, nicht auf ihm. Sie ist
-        // rein — `Asset` ist `Sendable`, die drei Kacheltypen tragen nur
-        // Zeichenfolgen, Wahrheitswerte und Zahlen und sind damit implizit
-        // `Sendable` —, also darf sie das.
-        //
-        // Warum das nötig ist: Jede Seite baut **alle** bisherigen Assets neu
-        // auf, über die Mediathek also quadratisch. Bei rund 165 000 Assets
-        // sind das gut 800 Seiten, deren letzte über alles Bisherige liefe;
-        // auf dem Hauptthread ruckte das Raster dabei sichtbar. Die
-        // Gesamtarbeit bleibt gleich, aber sie blockiert das Zeichnen nicht
-        // mehr. Weniger Arbeit wäre der nächste Schritt — inkrementelles
-        // Anhängen —, und der ist seit der Umstellung auf die fotoeigene
-        // Ortszeit schwerer geworden: Eine spätere Seite kann einen Tag
-        // tragen, der **über** bereits gezeichnete Abschnitte gehört, also
-        // genügt Anhängen nicht, es bräuchte ein Einsortieren.
         gruppierNummer &+= 1
         let meineNummer = gruppierNummer
         let signpostID = OSSignpostID(log: AppLogger.dataPerf)
@@ -543,7 +691,7 @@ final class PhonePhotoFeed {
         let bildsucheTitel = String(localized: "Best Matches")
 
         let ergebnis = await Task.detached(priority: .userInitiated) {
-            () -> (eintraege: [PhoneAlbumGridEintrag], abschnitte: [PhoneFeedAbschnitt]) in
+            () -> IncrementalMergeResult in
             let tage = bildsuche
                 ? PhotoFeedGrouping.inReihenfolge(assets: momentaufnahme, titel: bildsucheTitel)
                 : PhotoFeedGrouping.build(assets: momentaufnahme)
@@ -552,10 +700,14 @@ final class PhonePhotoFeed {
             flach.reserveCapacity(momentaufnahme.count)
             var neueAbschnitte: [PhoneFeedAbschnitt] = []
             neueAbschnitte.reserveCapacity(tage.count)
+            var neueScroller: [PhoneDateScrollerSection] = []
+            neueScroller.reserveCapacity(tage.count)
 
             for tag in tage {
                 var kacheln: [PhoneFeedKachel] = []
                 kacheln.reserveCapacity(tag.assets.count)
+                var assetIds: [String] = []
+                assetIds.reserveCapacity(tag.assets.count)
                 for asset in tag.assets {
                     var eintrag = PhoneAlbumGridEintrag(asset: asset)
                     if let stern = sterne[asset.id] {
@@ -563,20 +715,24 @@ final class PhonePhotoFeed {
                     }
                     kacheln.append(PhoneFeedKachel(flachIndex: flach.count, eintrag: eintrag))
                     flach.append(eintrag)
+                    assetIds.append(eintrag.id)
                 }
                 neueAbschnitte.append(PhoneFeedAbschnitt(id: tag.id, titel: tag.title, kacheln: kacheln))
+                neueScroller.append(PhoneDateScrollerSection(id: tag.id, bucket: tag.id, assetIds: assetIds))
             }
-            return (flach, neueAbschnitte)
+            return IncrementalMergeResult(
+                eintraege: flach,
+                abschnitte: neueAbschnitte,
+                scrollerSections: neueScroller
+            )
         }.value
 
-        // Während der Rechnung kann ein `ladeVonVorne` dazwischengekommen sein
-        // (Serverwechsel, Aktualisieren-Zug). Dann gehört dieses Ergebnis zu
-        // einem Stand, den es nicht mehr gibt — dieselbe Wache wie nach dem
-        // Netzabruf oben.
         if let vorUebernahmeHaken { await vorUebernahmeHaken() }
         guard meinLauf == generation, meineNummer == gruppierNummer else { return }
         eintraege = ergebnis.eintraege
         abschnitte = ergebnis.abschnitte
+        scrollerSections = ergebnis.scrollerSections
+        scrollerRevision &+= 1
     }
 
     // MARK: - Änderungen aus dem Einzelbild
@@ -643,6 +799,11 @@ final class PhonePhotoFeed {
             )
             return
         }
+    }
+
+    /// Liefert das vollständige `Asset` (inkl. EXIF-Ort & Datum) für eine bereits geladene ID.
+    func asset(fuer id: String) -> Asset? {
+        assets.first { $0.id == id }
     }
 }
 

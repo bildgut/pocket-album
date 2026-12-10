@@ -198,10 +198,15 @@ struct PhoneAlbumGridView: View {
     private func tile(for album: Album) -> some View {
         let badge = offline.badge(for: album.id)
         NavigationLink(value: album) {
-            PhoneAlbumTile(album: album, badge: badge, coverURL: coverURL(for: album))
+            PhoneAlbumTile(
+                album: album,
+                badge: badge,
+                coverURL: coverURL(for: album),
+                explicitPipeline: connection.imagePipeline ?? .shared
+            )
         }
         .buttonStyle(.plain)
-        .contextMenu {
+        .deferredContextMenu {
             Button {
                 guard let apiClient = connection.apiClient else { return }
                 if badge == .cloud {

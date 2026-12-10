@@ -6,6 +6,21 @@ struct ApplePhotoDeletionOutcome: Equatable {
     let gründe: [ApplePhotoDeletionVerdict: Int]
     let abgebrochenWegenServerfehlern: Bool
     let istProbelauf: Bool
+    let abgebrochenWegenMassenVerlust: Bool
+
+    init(
+        gelöscht: Int,
+        gründe: [ApplePhotoDeletionVerdict: Int],
+        abgebrochenWegenServerfehlern: Bool,
+        istProbelauf: Bool,
+        abgebrochenWegenMassenVerlust: Bool = false
+    ) {
+        self.gelöscht = gelöscht
+        self.gründe = gründe
+        self.abgebrochenWegenServerfehlern = abgebrochenWegenServerfehlern
+        self.istProbelauf = istProbelauf
+        self.abgebrochenWegenMassenVerlust = abgebrochenWegenMassenVerlust
+    }
 
     /// Fotos, deren Serverkopie nachweislich abweicht. Kein Rauschen, sondern ein
     /// Fund — im Bericht deshalb getrennt von den übersprungenen auszuweisen.
@@ -32,9 +47,14 @@ final class ApplePhotoDeletionRun {
     /// Eigene Schwelle, weil der Journal-Puffer *jedes* Urteil enthält, der
     /// Lösch-Puffer nur die Freigaben.
     nonisolated static let standardJournalSchwelle = 500
+    /// Mindestanzahl servergeprüfter Assets, bevor die „Most Gone"-Notbremse greift.
+    nonisolated static let standardMostGoneMinGeprüft = 20
+    /// Anteil an `.nichtAufServer`-Urteilen ab dem der Lauf abbricht.
+    nonisolated static let standardMostGoneAnteil = 0.5
 
     private(set) var gelöscht = 0
     private(set) var abgebrochenWegenServerfehlern = false
+    private(set) var abgebrochenWegenMassenVerlust = false
     let istProbelauf: Bool
 
     var vorgemerkt: Int { puffer.count }
@@ -42,11 +62,15 @@ final class ApplePhotoDeletionRun {
     private var puffer: [String] = []
     private var gründe: [ApplePhotoDeletionVerdict: Int] = [:]
     private var fehlerserie = 0
+    private var serverGeprüft = 0
+    private var nichtAufServer = 0
     private let flushSchwelle: Int
     private let maxFehlerserie: Int
+    private let journalSchwelle: Int
+    private let mostGoneMinGeprüft: Int
+    private let mostGoneAnteil: Double
     private let flush: ([String]) async -> Int
     private var journalPuffer: [ApplePhotoDeletionBefund] = []
-    private let journalSchwelle: Int
     private let journal: ([ApplePhotoDeletionBefund]) -> Void
 
     /// - Parameters:
@@ -59,6 +83,8 @@ final class ApplePhotoDeletionRun {
         flushSchwelle: Int = ApplePhotoDeletionRun.standardFlushSchwelle,
         maxFehlerserie: Int = ApplePhotoDeletionRun.standardMaxFehlerserie,
         journalSchwelle: Int = ApplePhotoDeletionRun.standardJournalSchwelle,
+        mostGoneMinGeprüft: Int = ApplePhotoDeletionRun.standardMostGoneMinGeprüft,
+        mostGoneAnteil: Double = ApplePhotoDeletionRun.standardMostGoneAnteil,
         flush: @escaping ([String]) async -> Int,
         journal: @escaping ([ApplePhotoDeletionBefund]) -> Void = { _ in }
     ) {
@@ -66,6 +92,8 @@ final class ApplePhotoDeletionRun {
         self.flushSchwelle = flushSchwelle
         self.maxFehlerserie = maxFehlerserie
         self.journalSchwelle = journalSchwelle
+        self.mostGoneMinGeprüft = mostGoneMinGeprüft
+        self.mostGoneAnteil = mostGoneAnteil
         self.flush = flush
         self.journal = journal
     }
@@ -76,7 +104,7 @@ final class ApplePhotoDeletionRun {
     ///     Journal-Eintrag ohne Serverbezug ist für jede Folgeaktion wertlos, und
     ///     eine Vorgabe ließe die nächste Aufrufstelle einen solchen still erzeugen.
     ///   - dateiname: Nur zur Anzeige im Bericht.
-    /// - Returns: `false`, wenn der Lauf wegen einer Serverfehlerserie enden soll.
+    /// - Returns: `false`, wenn der Lauf wegen einer Serverfehlerserie oder Massenverlust enden soll.
     @discardableResult
     func aufnehmen(
         localIdentifier: String,
@@ -92,6 +120,26 @@ final class ApplePhotoDeletionRun {
             dateiname: dateiname
         ))
         if journalPuffer.count >= journalSchwelle { journalLeeren() }
+
+        switch verdict {
+        case .nichtMehrInApplePhotos, .inGeteilterMediathek, .mediathekNichtPrüfbar,
+             .abgebrochen, .abgewähltVerworfen:
+            break
+        default:
+            serverGeprüft += 1
+        }
+        if verdict == .nichtAufServer {
+            nichtAufServer += 1
+        }
+
+        if serverGeprüft > 0,
+           serverGeprüft >= mostGoneMinGeprüft,
+           Double(nichtAufServer) / Double(serverGeprüft) >= mostGoneAnteil {
+            abgebrochenWegenMassenVerlust = true
+            AppLogger.upload.error("AppleDelete: Notbremse (Most Gone) — \(self.nichtAufServer)/\(self.serverGeprüft) Assets nicht auf dem Server, verwerfe \(self.puffer.count) vorgemerkte Löschung(en)")
+            puffer.removeAll()
+            return false
+        }
 
         if verdict == .serverAntwortetNicht {
             fehlerserie += 1
@@ -118,15 +166,19 @@ final class ApplePhotoDeletionRun {
 
     /// Beendet den Lauf und leert den Puffer ein letztes Mal. Auch der Abbruchpfad
     /// ruft das auf — mehrfaches Aufrufen ist unschädlich, weil ein leerer Puffer
-    /// keinen Flush auslöst.
+    /// keinen Flush auslöst. Bei „Most Gone"-Notbremse werden ausstehende
+    /// Löschungen verworfen, das Journal aber noch gesichert.
     func abschließen() async -> ApplePhotoDeletionOutcome {
         journalLeeren()
-        await pufferLeeren()
+        if !abgebrochenWegenMassenVerlust {
+            await pufferLeeren()
+        }
         return ApplePhotoDeletionOutcome(
             gelöscht: gelöscht,
             gründe: gründe,
             abgebrochenWegenServerfehlern: abgebrochenWegenServerfehlern,
-            istProbelauf: istProbelauf
+            istProbelauf: istProbelauf,
+            abgebrochenWegenMassenVerlust: abgebrochenWegenMassenVerlust
         )
     }
 

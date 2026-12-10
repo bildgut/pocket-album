@@ -1,7 +1,39 @@
 import Foundation
 
+/// A detected face bounding box associated with a person on an asset.
+struct AssetFace: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let imageHeight: Int
+    let imageWidth: Int
+    let boundingBoxX1: Int
+    let boundingBoxX2: Int
+    let boundingBoxY1: Int
+    let boundingBoxY2: Int
+    let sourceType: String?
+
+    init(
+        id: String,
+        imageHeight: Int,
+        imageWidth: Int,
+        boundingBoxX1: Int,
+        boundingBoxX2: Int,
+        boundingBoxY1: Int,
+        boundingBoxY2: Int,
+        sourceType: String? = nil
+    ) {
+        self.id = id
+        self.imageHeight = imageHeight
+        self.imageWidth = imageWidth
+        self.boundingBoxX1 = boundingBoxX1
+        self.boundingBoxX2 = boundingBoxX2
+        self.boundingBoxY1 = boundingBoxY1
+        self.boundingBoxY2 = boundingBoxY2
+        self.sourceType = sourceType
+    }
+}
+
 /// A recognized person/face cluster from Immich.
-struct Person: Codable, Identifiable, Hashable {
+struct Person: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let name: String
     let birthDate: String?
@@ -11,6 +43,27 @@ struct Person: Codable, Identifiable, Hashable {
 
     /// Number of assets containing this person
     let assetCount: Int?
+    let faces: [AssetFace]?
+
+    init(
+        id: String,
+        name: String,
+        birthDate: String?,
+        thumbnailPath: String?,
+        isHidden: Bool?,
+        isFavorite: Bool?,
+        assetCount: Int?,
+        faces: [AssetFace]? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.birthDate = birthDate
+        self.thumbnailPath = thumbnailPath
+        self.isHidden = isHidden
+        self.isFavorite = isFavorite
+        self.assetCount = assetCount
+        self.faces = faces
+    }
 
     var displayName: String {
         name.isEmpty ? "Unbenannt" : name

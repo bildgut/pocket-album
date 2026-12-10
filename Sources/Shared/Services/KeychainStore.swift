@@ -1,19 +1,35 @@
 import Foundation
 import Security
 
-/// Secure credential storage using a local file in Application Support.
+/// Sichere Ablage für Zugangsdaten.
 ///
-/// Stores credentials as JSON in `~/Library/Application Support/ImmichMac/credentials.json`
-/// with `0600` (owner-only) file permissions. This avoids macOS Keychain entirely,
-/// eliminating the repeated password prompts that occur under ad-hoc / "Sign to
-/// Run Locally" signing.
-///
-/// Call `loadAll()` once at app startup to read credentials into memory.
-/// All subsequent `read()` calls are pure in-memory lookups.
+/// - Auf iOS (und signierten macOS-Builds mit Data-Protection-Keychain) werden
+///   Einträge direkt im System-Schlüsselbund (`kSecClassGenericPassword`,
+///   `kSecAttrAccessibleAfterFirstUnlock`, optional `KeychainAccessGroup`) abgelegt.
+/// - Auf unsignierten/ad-hoc-macOS-Builds sowie unter `XCTest` greift der atomar
+///   per `ProtectedFileWriter` (`0o600`, ohne TOCTOU-Fenster) geschützte JSON-Store.
+/// - Klartext-Nutzerpasswörter (`"password"`) werden niemals persistent abgelegt;
+///   Altbestände aus `credentials.json` werden beim Laden bereinigt.
 enum KeychainStore {
+    enum KeychainStoreError: LocalizedError {
+        case osStatus(OSStatus)
+        case encodingFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .osStatus(let status):
+                return "Keychain operation failed with OSStatus \(status)"
+            case .encodingFailed:
+                return "Failed to encode credential value as UTF-8"
+            }
+        }
+    }
+
     private static let service = "com.ralksta.immichmac"
+    /// Veralteter Schlüssel für Klartext-Passwörter — wird beim Laden entfernt und nie gespeichert.
+    static let deprecatedPasswordKey = "password"
     /// Schlüssel der Immich-Verbindung — werden beim Abmelden gelöscht.
-    static let connectionKeys = ["serverURL", "externalServerURL", "apiKey", "sessionToken", "email", "password"]
+    static let connectionKeys = ["serverURL", "externalServerURL", "apiKey", "sessionToken", "email", "trustedCertificates"]
     /// App-eigene Geheimnisse, die eine Ab-/Neuanmeldung überleben sollen.
     static let appKeys = ["geminiApiKey"]
     static let allKeys = connectionKeys + appKeys
@@ -24,6 +40,60 @@ enum KeychainStore {
     // One-time migration flags
     private static let userDefaultsMigrationKey = "com.immichmac.keychain_migrated"
     private static let fileMigrationKey = "com.immichmac.file_credentials_migrated"
+
+    /// Optionale Keychain Access Group aus der `Info.plist` (`KeychainAccessGroup`),
+    /// sofern ohne unaufgelösten `$(...)`-Platzhalter konfiguriert.
+    private static var configuredAccessGroup: String? {
+        guard let raw = Bundle.main.object(forInfoDictionaryKey: "KeychainAccessGroup") as? String else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("$(") else { return nil }
+        return trimmed
+    }
+
+    /// Entscheidet einmalig pro Prozess, ob die echte System-Keychain verwendet wird.
+    /// Unter `XCTest` immer `false` (isoliertes Prozess-Tempverzeichnis statt echtem Schlüsselbund).
+    static let useSystemKeychain: Bool = {
+        guard !AppEnvironment.isRunningTests else { return false }
+        #if !os(macOS)
+        return true
+        #else
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else {
+            return false
+        }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else {
+            return false
+        }
+        var infoCF: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &infoCF) == errSecSuccess,
+              let info = infoCF as? [String: Any],
+              let teamId = info[kSecCodeInfoTeamIdentifier as String] as? String,
+              !teamId.isEmpty else {
+            return false
+        }
+        let flags = (info[kSecCodeInfoFlags as String] as? UInt32) ?? 0
+        let adHocFlag: UInt32 = 0x0002
+        guard (flags & adHocFlag) == 0 else {
+            return false
+        }
+        // Prüfen, ob der Data-Protection-Keychain-Zugriff ohne `-34018` erlaubt ist.
+        var probeQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "__keychain_probe__",
+            kSecUseDataProtectionKeychain as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        if let accessGroup = configuredAccessGroup {
+            probeQuery[kSecAttrAccessGroup as String] = accessGroup
+        }
+        let status = SecItemCopyMatching(probeQuery as CFDictionary, nil)
+        return status == errSecSuccess || status == errSecItemNotFound
+        #endif
+    }()
 
     /// In-memory credential store.
     ///
@@ -36,10 +106,10 @@ enum KeychainStore {
     private static let lock = NSLock()
 
     /// Führt `body` unter dem Lock aus.
-    private static func withLock<T>(_ body: () -> T) -> T {
+    private static func withLock<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock()
         defer { lock.unlock() }
-        return body()
+        return try body()
     }
 
     /// Path to the credentials file.
@@ -49,44 +119,135 @@ enum KeychainStore {
 
     // MARK: - Bulk Load
 
-    /// Reads all credentials from disk into memory.
-    /// Also performs one-time migration from the legacy Keychain / UserDefaults if needed.
-    /// Safe to call multiple times — subsequent calls are a cheap no-op if credentials
-    /// are already loaded and the migrations have been completed.
+    /// Reads all credentials from Keychain / disk into memory.
+    /// Migrates legacy file/Keychain/UserDefaults entries and strips any legacy plaintext password.
     static func loadAll() {
-        // 1. Load existing file-based credentials first so migrations can merge into them,
-        //    not overwrite them with a partial set.
+        var fileDict: [String: String] = [:]
+        var fileExisted = false
+        var hadLegacyPassword = false
+
         if let data = try? Data(contentsOf: credentialsFileURL),
-           let dict = try? JSONDecoder().decode([String: String].self, from: data) {
-            withLock { credentials = dict }
+           var decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            fileExisted = true
+            if decoded.removeValue(forKey: deprecatedPasswordKey) != nil {
+                hadLegacyPassword = true
+            }
+            fileDict = decoded
         }
 
-        // 2. Run migrations — they only add/overwrite individual keys, they do not reset
-        //    the entire credentials dict, so existing values are always preserved.
-        //    Skipped under XCTest: migrations delete legacy Keychain entries and write
-        //    flags to the real UserDefaults — test runs must not touch either.
+        if useSystemKeychain {
+            var loaded: [String: String] = [:]
+            for key in allKeys {
+                if let value = readFromKeychain(key: key) {
+                    loaded[key] = value
+                }
+            }
+
+            // Rückwärtskompatible Migration aus bestehender credentials.json in die System-Keychain.
+            if fileExisted {
+                var migrationFailed = false
+                for (key, value) in fileDict where key != deprecatedPasswordKey && loaded[key] == nil {
+                    do {
+                        try writeToKeychain(key: key, value: value)
+                        loaded[key] = value
+                    } catch {
+                        migrationFailed = true
+                        AppLogger.app.error("KeychainStore: Migration für '\(key, privacy: .public)' fehlgeschlagen: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
+                try? deleteFromKeychain(key: deprecatedPasswordKey)
+                if !migrationFailed {
+                    try? FileManager.default.removeItem(at: credentialsFileURL)
+                } else if hadLegacyPassword {
+                    if fileDict.isEmpty {
+                        try? FileManager.default.removeItem(at: credentialsFileURL)
+                    } else if let sanitizedData = try? JSONEncoder().encode(fileDict) {
+                        try? Self.writeProtected(sanitizedData, to: credentialsFileURL)
+                    }
+                }
+            }
+
+            withLock { credentials = loaded }
+        } else {
+            withLock {
+                credentials = fileDict
+                if hadLegacyPassword {
+                    if credentials.isEmpty {
+                        try? FileManager.default.removeItem(at: credentialsFileURL)
+                    } else {
+                        do {
+                            try writeToDiskLockedOrThrow()
+                        } catch {
+                            AppLogger.app.error("KeychainStore: Bereinigung des Legacy-Passworts fehlgeschlagen: \(error.localizedDescription, privacy: .public)")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Skipped under XCTest: migrations delete legacy Keychain entries and write
+        // flags to the real UserDefaults — test runs must not touch either.
         guard !AppEnvironment.isRunningTests else { return }
-        migrateFromKeychainIfNeeded()
+        if !useSystemKeychain {
+            migrateFromKeychainIfNeeded()
+        }
         migrateFromUserDefaultsIfNeeded()
     }
 
     // MARK: - Public API
 
     static func save(key: String, value: String) {
-        withLock {
+        do {
+            try saveOrThrow(key: key, value: value)
+        } catch {
+            AppLogger.app.error("KeychainStore.save('\(key, privacy: .public)') fehlgeschlagen: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    static func saveOrThrow(key: String, value: String) throws {
+        if key == deprecatedPasswordKey {
+            try withLock {
+                let hadValue = credentials.removeValue(forKey: deprecatedPasswordKey) != nil
+                if useSystemKeychain {
+                    try deleteFromKeychain(key: deprecatedPasswordKey)
+                } else if hadValue {
+                    try persistFileStateLockedOrThrow()
+                }
+            }
+            return
+        }
+
+        try withLock {
             credentials[key] = value
-            writeToDiskLocked()
+            if useSystemKeychain {
+                try writeToKeychain(key: key, value: value)
+            } else {
+                try writeToDiskLockedOrThrow()
+            }
         }
     }
 
     static func read(key: String) -> String? {
-        withLock { credentials[key] }
+        guard key != deprecatedPasswordKey else { return nil }
+        return withLock { credentials[key] }
     }
 
     static func delete(key: String) {
         withLock {
             credentials[key] = nil
-            writeToDiskLocked()
+            if useSystemKeychain {
+                do {
+                    try deleteFromKeychain(key: key)
+                } catch {
+                    AppLogger.app.error("KeychainStore.delete('\(key, privacy: .public)') fehlgeschlagen: \(error.localizedDescription, privacy: .public)")
+                }
+            } else {
+                do {
+                    try persistFileStateLockedOrThrow()
+                } catch {
+                    AppLogger.app.error("KeychainStore.delete('\(key, privacy: .public)') Disk-Fehler: \(error.localizedDescription, privacy: .public)")
+                }
+            }
         }
     }
 
@@ -96,11 +257,89 @@ enum KeychainStore {
     static func deleteAll() {
         withLock {
             for key in connectionKeys { credentials[key] = nil }
-            if credentials.isEmpty {
-                try? FileManager.default.removeItem(at: credentialsFileURL)
+            credentials[deprecatedPasswordKey] = nil
+            if useSystemKeychain {
+                for key in connectionKeys + [deprecatedPasswordKey] {
+                    do {
+                        try deleteFromKeychain(key: key)
+                    } catch {
+                        AppLogger.app.error("KeychainStore.deleteAll('\(key, privacy: .public)') fehlgeschlagen: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
             } else {
-                writeToDiskLocked()
+                do {
+                    try persistFileStateLockedOrThrow()
+                } catch {
+                    AppLogger.app.error("KeychainStore.deleteAll Disk-Fehler: \(error.localizedDescription, privacy: .public)")
+                }
             }
+        }
+    }
+
+    // MARK: - Private System Keychain I/O
+
+    private static func keychainQuery(for key: String) -> [String: Any] {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+        ]
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        if let accessGroup = configuredAccessGroup {
+            query[kSecAttrAccessGroup as String] = accessGroup
+        }
+        return query
+    }
+
+    private static func readFromKeychain(key: String) -> String? {
+        var query = keychainQuery(for: key)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess,
+              let data = result as? Data,
+              let string = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return string
+    }
+
+    private static func writeToKeychain(key: String, value: String) throws {
+        guard let data = value.data(using: .utf8) else {
+            throw KeychainStoreError.encodingFailed
+        }
+
+        let matchQuery = keychainQuery(for: key)
+        let updateAttributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        let updateStatus = SecItemUpdate(matchQuery as CFDictionary, updateAttributes as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return
+        }
+        guard updateStatus == errSecItemNotFound else {
+            throw KeychainStoreError.osStatus(updateStatus)
+        }
+
+        var addQuery = matchQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        guard addStatus == errSecSuccess else {
+            throw KeychainStoreError.osStatus(addStatus)
+        }
+    }
+
+    private static func deleteFromKeychain(key: String) throws {
+        let query = keychainQuery(for: key)
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw KeychainStoreError.osStatus(status)
         }
     }
 
@@ -111,31 +350,25 @@ enum KeychainStore {
     /// Nur mit gehaltenem ``lock`` aufrufen: die Methode liest ``credentials``,
     /// und das Schreiben gehört in dieselbe kritische Sektion wie die Änderung —
     /// sonst kann ein älterer Stand einen neueren auf der Platte überholen.
-    private static func writeToDiskLocked() {
-        guard let data = try? JSONEncoder().encode(credentials) else { return }
-        try? Self.writeProtected(data, to: credentialsFileURL)
+    private static func writeToDiskLockedOrThrow() throws {
+        let data = try JSONEncoder().encode(credentials)
+        try Self.writeProtected(data, to: credentialsFileURL)
     }
 
-    /// Schreibt atomar mit Eigentümer-Rechten, vom Backup ausgeschlossen und auf iOS
-    /// mit expliziter Schutzklasse.
-    ///
-    /// `.completeUntilFirstUserAuthentication` statt `.complete`: PR 2c bringt einen
-    /// Hintergrund-Refresh, der bei gesperrtem Gerät lesen muss. `.complete` würde ihn
-    /// still scheitern lassen. Backup-Ausschluss ist plattformübergreifend messbar und
-    /// wird getestet; die Schutzklasse ist auf macOS bedeutungslos.
+    private static func persistFileStateLockedOrThrow() throws {
+        if credentials.isEmpty {
+            if FileManager.default.fileExists(atPath: credentialsFileURL.path) {
+                try FileManager.default.removeItem(at: credentialsFileURL)
+            }
+        } else {
+            try writeToDiskLockedOrThrow()
+        }
+    }
+
+    /// Schreibt atomar ohne TOCTOU-Fenster mit Modus `0o600`, vom Backup ausgeschlossen
+    /// und auf iOS mit `completeUntilFirstUserAuthentication` vor dem ersten Byte.
     static func writeProtected(_ data: Data, to url: URL) throws {
-        try data.write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        var werte = URLResourceValues()
-        werte.isExcludedFromBackup = true
-        var ziel = url
-        try ziel.setResourceValues(werte)
-        #if !os(macOS)
-        try FileManager.default.setAttributes(
-            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-            ofItemAtPath: url.path
-        )
-        #endif
+        try ProtectedFileWriter.writeProtected(data, to: url)
     }
 
     // MARK: - Migration: Legacy Keychain → File
@@ -158,12 +391,12 @@ enum KeychainStore {
 
         let migrated = withLock { () -> Int in
             var count = 0
-            for (key, value) in legacyValues where credentials[key] == nil {
+            for (key, value) in legacyValues where key != deprecatedPasswordKey && credentials[key] == nil {
                 // Only overwrite if we don't already have a value from the file
                 credentials[key] = value
                 count += 1
             }
-            if count > 0 { writeToDiskLocked() }
+            if count > 0 { try? writeToDiskLockedOrThrow() }
             return count
         }
 
@@ -225,12 +458,15 @@ enum KeychainStore {
 
         let migrated = withLock { () -> Int in
             var count = 0
-            for (key, value) in legacyValues where credentials[key] == nil {
+            for (key, value) in legacyValues where key != deprecatedPasswordKey && credentials[key] == nil {
                 // Only overwrite if we don't already have a value from the file
                 credentials[key] = value
+                if useSystemKeychain {
+                    try? writeToKeychain(key: key, value: value)
+                }
                 count += 1
             }
-            if count > 0 { writeToDiskLocked() }
+            if count > 0 && !useSystemKeychain { try? writeToDiskLockedOrThrow() }
             return count
         }
 

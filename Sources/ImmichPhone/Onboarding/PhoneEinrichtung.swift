@@ -23,6 +23,19 @@ final class PhoneEinrichtung {
     private(set) var server: ServerStand = .leer
     /// `false` bei reinen SSO-Servern — dann gibt es keinen Anmeldelink.
     private(set) var passwortLoginErlaubt = true
+    /// Vom Server gemeldete OAuth-/OIDC-Konfiguration (`/api/server/features` + `/api/server/config`).
+    private(set) var oauthFeatures: ServerOAuthFeatures?
+    /// Vom System abgelehntes Server-Zertifikat bei der Server- oder OAuth-Prüfung.
+    var abgelehntesZertifikat: ServerTrust.Refused?
+
+    var oauthVerfuegbar: Bool {
+        oauthFeatures?.oauth == true
+    }
+
+    var oauthButtonText: String {
+        let raw = oauthFeatures?.oauthButtonText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return raw.isEmpty ? "Mit SSO / Passkey anmelden" : raw
+    }
 
     let konfiguration: URLSessionConfiguration
     private let verzoegerung: Duration
@@ -50,6 +63,8 @@ final class PhoneEinrichtung {
         // älteren Lauf.
         serverLauf += 1
         server = ServerAdresse.kandidaten(fuer: text).isEmpty ? .leer : .prueft
+        abgelehntesZertifikat = nil
+        oauthFeatures = nil
         vergissKey()
         serverAufgabe = Task { [verzoegerung] in
             try? await Task.sleep(for: verzoegerung)
@@ -72,29 +87,42 @@ final class PhoneEinrichtung {
         serverLauf += 1
         let lauf = serverLauf
         let kandidaten = ServerAdresse.kandidaten(fuer: text)
-        guard !kandidaten.isEmpty else { server = .leer; return }
+        guard !kandidaten.isEmpty else {
+            server = .leer
+            oauthFeatures = nil
+            abgelehntesZertifikat = nil
+            return
+        }
         server = .prueft
+        abgelehntesZertifikat = nil
 
         // https und http **gleichzeitig**, jeweils mit kurzer Frist: Nacheinander mit
         // 30 s je Versuch stand ein Server hinter ausgeschaltetem VPN bis zu einer
         // Minute auf „prüft“. Gewählt wird trotzdem in der Reihenfolge der Kandidaten.
         // Nur gelesen (URLSession kopiert sie), daher unbedenklich über die Grenze.
-        nonisolated(unsafe) let konfiguration = self.konfiguration
-        let einzeln = await withTaskGroup(of: (Int, ServerStand, Bool).self) { gruppe in
+        let konfiguration = self.konfiguration
+        let einzeln = await withTaskGroup(of: (Int, ServerStand, ServerOAuthFeatures, ServerTrust.Refused?).self) { gruppe in
             for (i, url) in kandidaten.enumerated() {
                 gruppe.addTask {
-                    let (stand, login) = await Self.pruefe(url: url, konfiguration: konfiguration)
-                    return (i, stand, login)
+                    let result = await Self.pruefeMitOAuth(url: url, konfiguration: konfiguration)
+                    return (i, result.stand, result.features, result.refused)
                 }
             }
-            var alle: [(Int, ServerStand, Bool)] = []
+            var alle: [(Int, ServerStand, ServerOAuthFeatures, ServerTrust.Refused?)] = []
             for await e in gruppe { alle.append(e) }
             return alle.sorted { $0.0 < $1.0 }
         }
-        let (ergebnis, loginErlaubt) = Self.waehle(einzeln.map { ($0.1, $0.2) })
+        let gewinner = Self.waehleMitOAuth(einzeln.map { ($0.1, $0.2, $0.3) })
         guard lauf == serverLauf else { return }
-        server = ergebnis
-        passwortLoginErlaubt = loginErlaubt
+        server = gewinner.stand
+        passwortLoginErlaubt = gewinner.features.passwordLogin
+        if case .gefunden = gewinner.stand {
+            oauthFeatures = gewinner.features
+            abgelehntesZertifikat = nil
+        } else {
+            oauthFeatures = nil
+            abgelehntesZertifikat = gewinner.refused
+        }
     }
 
     /// Der erste Kandidat mit Befund (gefunden/zu alt) gewinnt; sonst „kein Immich“,
@@ -110,22 +138,43 @@ final class PhoneEinrichtung {
         return (.nichtErreichbar, true)
     }
 
+    private nonisolated static func waehleMitOAuth(
+        _ einzeln: [(ServerStand, ServerOAuthFeatures, ServerTrust.Refused?)]
+    ) -> (stand: ServerStand, features: ServerOAuthFeatures, refused: ServerTrust.Refused?) {
+        for (stand, features, _) in einzeln {
+            switch stand {
+            case .gefunden, .zuAlt: return (stand, features, nil)
+            default: continue
+            }
+        }
+        if let refused = einzeln.compactMap(\.2).first {
+            return (.nichtErreichbar, ServerOAuthFeatures(), refused)
+        }
+        if einzeln.contains(where: { $0.0 == .keinImmich }) {
+            return (.keinImmich, ServerOAuthFeatures(), nil)
+        }
+        return (.nichtErreichbar, ServerOAuthFeatures(), nil)
+    }
+
     /// Eine Adresse. 5xx (Proxy ohne laufenden Immich dahinter) ist „nicht
     /// erreichbar“, nicht „kein Immich“.
-    nonisolated private static func pruefe(url: URL, konfiguration: URLSessionConfiguration) async -> (ServerStand, Bool) {
+    nonisolated private static func pruefeMitOAuth(
+        url: URL,
+        konfiguration: URLSessionConfiguration
+    ) async -> (stand: ServerStand, features: ServerOAuthFeatures, refused: ServerTrust.Refused?) {
         let client = ImmichAPIClient(baseURL: url, apiKey: "", sessionConfiguration: konfiguration,
                                      anfrageFrist: ImmichAPIClient.kurzeFrist)
         do {
             guard try await client.ping(),
                   let version = ImmichVersion(try await client.getServerVersion())
-            else { return (.keinImmich, true) }
-            if version < .mindestens { return (.zuAlt(version), true) }
-            let login = (try? await client.passwortLoginErlaubt()) ?? true
-            return (.gefunden(url, version), login)
+            else { return (.keinImmich, ServerOAuthFeatures(), nil) }
+            if version < .mindestens { return (.zuAlt(version), ServerOAuthFeatures(), nil) }
+            let features = (try? await client.getOAuthConfig()) ?? ServerOAuthFeatures()
+            return (.gefunden(url, version), features, nil)
         } catch is DecodingError {
-            return (.keinImmich, true)
+            return (.keinImmich, ServerOAuthFeatures(), nil)
         } catch {
-            return (.nichtErreichbar, true)
+            return (.nichtErreichbar, ServerOAuthFeatures(), ServerTrust.refused(in: error))
         }
     }
 
@@ -151,6 +200,8 @@ final class PhoneEinrichtung {
     var umfang: Umfang = .voll
     /// Der zuletzt **erfolgreich** geprüfte Key, getrimmt.
     private(set) var gepruefterKey = ""
+    /// Aus OAuth/Passkey gewonnenes Session-Access-Token (alternativ zum API-Key).
+    private(set) var oauthSessionToken: String?
     private var keyLauf = 0
 
     /// Ein Key gehört zu genau einem Server: Ändert sich die Adresse, gilt er nicht mehr.
@@ -158,11 +209,13 @@ final class PhoneEinrichtung {
         keyLauf += 1
         key = .leer
         gepruefterKey = ""
+        oauthSessionToken = nil
     }
 
     var kannVerbinden: Bool {
-        if case .gueltig = key { return serverURL != nil }
-        return false
+        guard serverURL != nil else { return false }
+        if case .gueltig = key { return true }
+        return !(oauthSessionToken?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
     /// Wie bei der Server-Prüfung schreibt nur der **jüngste** Lauf: Das Feld
@@ -173,6 +226,7 @@ final class PhoneEinrichtung {
         let lauf = keyLauf
         let eingabe = text.trimmingCharacters(in: .whitespacesAndNewlines)
         gepruefterKey = ""
+        oauthSessionToken = nil
         guard let url = serverURL, !eingabe.isEmpty else { key = .leer; return }
         key = .prueft
         let client = ImmichAPIClient(baseURL: url, apiKey: eingabe, sessionConfiguration: konfiguration)
@@ -191,6 +245,7 @@ final class PhoneEinrichtung {
         } catch APIError.serverFehler {
             ergebnis = .fehler(OnboardingTexts.keyServerFehler)
         } catch {
+            abgelehntesZertifikat = ServerTrust.refused(in: error)
             ergebnis = .fehler(error.localizedDescription)
         }
         guard lauf == keyLauf else { return }
@@ -210,6 +265,7 @@ final class PhoneEinrichtung {
         guard let url = serverURL, !anmeldungLaeuft else { return }
         anmeldungLaeuft = true
         anmeldeFehler = nil
+        abgelehntesZertifikat = nil
         defer { anmeldungLaeuft = false }
 
         let token: String
@@ -222,6 +278,7 @@ final class PhoneEinrichtung {
             anmeldeFehler = OnboardingTexts.falschesPasswort
             return
         } catch {
+            abgelehntesZertifikat = ServerTrust.refused(in: error)
             anmeldeFehler = error.localizedDescription
             return
         }
@@ -234,12 +291,73 @@ final class PhoneEinrichtung {
             )
         } catch {
             await ImmichAPIClient.logout(baseURL: url, sessionToken: token, sessionConfiguration: konfiguration)
+            abgelehntesZertifikat = ServerTrust.refused(in: error)
             anmeldeFehler = OnboardingTexts.keyAnlageGescheitert(error.localizedDescription)
             return
         }
         await ImmichAPIClient.logout(baseURL: url, sessionToken: token, sessionConfiguration: konfiguration)
         await pruefeKey(neuerKey)
         if kannVerbinden { schritt = .key }
+    }
+
+    /// Startet den OIDC-/Passkey-Flow (`POST /api/oauth/authorize`).
+    func starteOAuthAutorisierung() async throws -> (attempt: OAuthAttempt, authURL: URL) {
+        guard let url = serverURL else {
+            throw APIError.invalidResponse
+        }
+        anmeldeFehler = nil
+        abgelehntesZertifikat = nil
+        let attempt = try OAuthAttempt()
+        let client = ImmichAPIClient(baseURL: url, apiKey: "", sessionConfiguration: konfiguration)
+        do {
+            let authURL = try await client.oauthAuthorize(
+                redirectUri: OAuthAttempt.redirectURI,
+                state: attempt.state,
+                codeChallenge: attempt.codeChallenge
+            )
+            return (attempt, authURL)
+        } catch {
+            setzeOAuthFehler(error)
+            throw error
+        }
+    }
+
+    /// Verifiziert die OAuth-Callback-URL (`POST /api/oauth/callback`), speichert das
+    /// Session-Token im Onboarding-Zustand und wechselt direkt zur Zusammenfassung.
+    func schliesseOAuthAb(callbackURL: URL, attempt: OAuthAttempt) async -> Bool {
+        guard let url = serverURL else { return false }
+        anmeldeFehler = nil
+        abgelehntesZertifikat = nil
+        do {
+            if let refusedMessage = attempt.refusal(in: callbackURL) {
+                throw OAuthError.refused(refusedMessage)
+            }
+            guard attempt.isRedirect(callbackURL) else {
+                throw OAuthError.otherAttempt
+            }
+            let client = ImmichAPIClient(baseURL: url, apiKey: "", sessionConfiguration: konfiguration)
+            let token = try await client.oauthCallback(
+                url: callbackURL.absoluteString,
+                state: attempt.state,
+                codeVerifier: attempt.codeVerifier
+            )
+            gepruefterKey = ""
+            key = .leer
+            oauthSessionToken = token
+            await weiterZuFertig()
+            return true
+        } catch {
+            setzeOAuthFehler(error)
+            return false
+        }
+    }
+
+    func setzeOAuthFehler(_ fehler: Error) {
+        if let refused = ServerTrust.refused(in: fehler) {
+            abgelehntesZertifikat = refused
+        } else {
+            anmeldeFehler = (fehler as? LocalizedError)?.errorDescription ?? fehler.localizedDescription
+        }
     }
 
     // MARK: - Fertig
@@ -258,7 +376,12 @@ final class PhoneEinrichtung {
     func weiterZuFertig() async {
         guard kannVerbinden, let url = serverURL else { return }
         schritt = .fertig
-        let client = ImmichAPIClient(baseURL: url, apiKey: gepruefterKey, sessionConfiguration: konfiguration)
+        let client = ImmichAPIClient(
+            baseURL: url,
+            apiKey: gepruefterKey,
+            sessionToken: oauthSessionToken,
+            sessionConfiguration: konfiguration
+        )
         let alben = try? await client.getAlbums()
         let fotos = try? await client.searchStatistics(filter: .visibleLibrary(type: nil))
         var bilder: [Data] = []
@@ -266,7 +389,7 @@ final class PhoneEinrichtung {
         defer { session.finishTasksAndInvalidate() }
         for id in (alben ?? []).compactMap(\.albumThumbnailAssetId).prefix(6) {
             var request = URLRequest(url: client.thumbnailURL(assetId: id, size: .thumbnail, edited: false))
-            request.setValue(gepruefterKey, forHTTPHeaderField: "x-api-key")
+            client.applyAuthHeaders(to: &request)
             if let (data, _) = try? await session.data(for: request) { bilder.append(data) }
         }
         zusammenfassung = Zusammenfassung(alben: alben?.count, fotos: fotos, titelbilder: bilder)
@@ -281,7 +404,19 @@ final class PhoneEinrichtung {
         guard kannVerbinden, let url = serverURL else { return }
         verbindeFehler = nil
         OnboardingStatus.markiereGesehen()
-        await connection.connect(serverURL: url.absoluteString, apiKey: gepruefterKey)
-        if case .error(let meldung) = connection.state { verbindeFehler = meldung }
+        if !gepruefterKey.isEmpty {
+            await connection.connect(serverURL: url.absoluteString, apiKey: gepruefterKey)
+            if case .error(let meldung) = connection.state {
+                verbindeFehler = meldung
+                abgelehntesZertifikat = connection.pendingCertificateRefusal
+            }
+        } else if let token = oauthSessionToken, !token.isEmpty {
+            do {
+                try await connection.connectWithOAuth(serverURL: url.absoluteString, sessionToken: token)
+            } catch {
+                verbindeFehler = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                abgelehntesZertifikat = connection.pendingCertificateRefusal ?? ServerTrust.refused(in: error)
+            }
+        }
     }
 }

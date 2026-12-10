@@ -15,10 +15,17 @@ enum DupeScopeFilter {
         parameters: DupeParameters,
         ignoredPairs: Set<String>,
         scope: DupeAlbumScope?,
-        reach: DupeReach
+        reach: DupeReach,
+        excludeRaw: Bool = false
     ) -> DupeScanResult {
+        // RAW-Zeilen **vor** dem Matcher filtern, nicht erst an fertigen Gruppen:
+        // Ein RAW+JPEG-Paar verschwindet dadurch ganz, während aus einem
+        // RAW+JPEG+JPEG-Triple die echte JPEG-Dublette erhalten bleibt — ohne dass
+        // die RAW-Datei je in den Papierkorb gerät.
+        let basis = excludeRaw ? rows.filter { !$0.isRaw } : rows
+
         guard let scope else {
-            return DuplicateMatcher.scan(rows: rows, parameters: parameters,
+            return DuplicateMatcher.scan(rows: basis, parameters: parameters,
                                          ignoredPairs: ignoredPairs)
         }
 
@@ -30,12 +37,12 @@ enum DupeScopeFilter {
             // hieße, dieselben Regeln außerhalb des Matchers ein zweites Mal
             // nachzubilden — und die Keeper-Wahl entscheidet hier über das
             // Löschen.
-            return DuplicateMatcher.scan(rows: albumRows(rows, in: scope),
+            return DuplicateMatcher.scan(rows: albumRows(basis, in: scope),
                                          parameters: parameters,
                                          ignoredPairs: ignoredPairs)
 
         case .albumAgainstLibrary:
-            let voll = DuplicateMatcher.scan(rows: rows, parameters: parameters,
+            let voll = DuplicateMatcher.scan(rows: basis, parameters: parameters,
                                              ignoredPairs: ignoredPairs)
             return groupsTouching(voll, scope: scope)
         }

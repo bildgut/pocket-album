@@ -8,23 +8,38 @@ import Foundation
 final class OrteMockURLProtocol: URLProtocol {
     /// (Anfrage, gelesener Körper) → (Statuscode, Antwort)
     typealias Handler = @Sendable (URLRequest, Data) -> (Int, Data)
+    /// (Anfrage, gelesener Körper) → (Verzögerung in s, Statuscode, Antwort)
+    typealias DelayedHandler = @Sendable (URLRequest, Data) -> (delay: TimeInterval, status: Int, body: Data)
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var handlers: [String: Handler] = [:]
+    nonisolated(unsafe) private static var delayedHandlers: [String: DelayedHandler] = [:]
     nonisolated(unsafe) private static var verzoegerungen: [String: TimeInterval] = [:]
+
+    private let stateLock = NSLock()
+    private var cancelled = false
 
     /// `verzoegerung` hält die Antwort zurück, **ohne** den Ladefaden zu blockieren —
     /// alle `URLProtocol`-Anfragen teilen sich einen Faden, ein `Thread.sleep` im
     /// Handler hielte also auch die Anfragen anderer Hosts auf.
     static func registriere(host: String, verzoegerung: TimeInterval = 0, _ handler: @escaping Handler) {
         lock.lock(); defer { lock.unlock() }
+        delayedHandlers[host] = nil
         handlers[host] = handler
         verzoegerungen[host] = verzoegerung
+    }
+
+    static func registriereVerzoegert(host: String, _ handler: @escaping DelayedHandler) {
+        lock.lock(); defer { lock.unlock() }
+        handlers[host] = nil
+        verzoegerungen[host] = nil
+        delayedHandlers[host] = handler
     }
 
     static func entferne(host: String) {
         lock.lock(); defer { lock.unlock() }
         handlers[host] = nil
+        delayedHandlers[host] = nil
         verzoegerungen[host] = nil
     }
 
@@ -38,22 +53,43 @@ final class OrteMockURLProtocol: URLProtocol {
         return handlers[host]
     }
 
+    private static func delayedHandler(fuer host: String) -> DelayedHandler? {
+        lock.lock(); defer { lock.unlock() }
+        return delayedHandlers[host]
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard let url = request.url, let host = url.host, let handler = Self.handler(fuer: host) else {
+        guard let url = request.url, let host = url.host else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
         }
-        let (code, body) = handler(request, Self.koerper(von: request))
+        let bodyData = Self.koerper(von: request)
+        let warten: TimeInterval
+        let code: Int
+        let body: Data
+        if let delayed = Self.delayedHandler(fuer: host) {
+            (warten, code, body) = delayed(request, bodyData)
+        } else if let handler = Self.handler(fuer: host) {
+            (code, body) = handler(request, bodyData)
+            warten = Self.verzoegerung(fuer: host)
+        } else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
+
         let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!
         let ausliefern = { [self] in
+            stateLock.lock()
+            let isCancelled = cancelled
+            stateLock.unlock()
+            guard !isCancelled else { return }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: body)
             client?.urlProtocolDidFinishLoading(self)
         }
-        let warten = Self.verzoegerung(fuer: host)
         if warten > 0 {
             DispatchQueue.global().asyncAfter(deadline: .now() + warten, execute: ausliefern)
         } else {
@@ -61,7 +97,11 @@ final class OrteMockURLProtocol: URLProtocol {
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        stateLock.lock()
+        cancelled = true
+        stateLock.unlock()
+    }
 
     /// `URLProtocol` bekommt den POST-Körper fast nie als `httpBody`, sondern als
     /// `httpBodyStream`. Wer nur `httpBody` liest, sieht `nil` und prüft nichts.

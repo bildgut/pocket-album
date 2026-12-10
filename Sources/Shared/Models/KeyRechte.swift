@@ -16,9 +16,37 @@ struct KeyRechte: Equatable, Sendable {
     static let favorit = "asset.update"
     /// `DELETE /api/assets` — in den Papierkorb legen.
     static let loeschen = "asset.delete"
+    /// `POST /api/assets` — Medien hochladen.
+    static let upload = "asset.upload"
+    /// `POST /api/albums` — Album anlegen.
+    static let albumCreate = "album.create"
+    /// `PATCH /api/albums/:id` — Album umbenennen / Cover setzen.
+    static let albumUpdate = "album.update"
+    /// `DELETE /api/albums/:id` — Album löschen.
+    static let albumDelete = "album.delete"
+    /// `PUT /api/albums/:id/assets` — Assets zu Alben hinzufügen.
+    static let albumAssetCreate = "albumAsset.create"
+    /// `DELETE /api/albums/:id/assets` — Assets aus Alben entfernen.
+    static let albumAssetDelete = "albumAsset.delete"
+    /// `POST /api/shared-links` — Geteilte Links erzeugen.
+    static let sharedLinkCreate = "sharedLink.create"
+    /// `POST /api/stacks` — Stapel anlegen.
+    static let stackCreate = "stack.create"
+    /// `GET /api/people` — Personen lesen.
+    static let personRead = "person.read"
 
     var gemeldet: Set<String>?
     var abgelehnt: Set<String> = []
+
+    var canUpdateAssets: Bool { darf(Self.favorit) }
+    var canDeleteAssets: Bool { darf(Self.loeschen) }
+    var canUploadAssets: Bool { darf(Self.upload) }
+    var canManageAlbums: Bool { darf(Self.albumCreate) || darf(Self.albumUpdate) || darf(Self.albumAssetCreate) }
+    var canCreateAlbums: Bool { darf(Self.albumCreate) }
+    var canDeleteAlbums: Bool { darf(Self.albumDelete) }
+    var canModifyAlbumAssets: Bool { darf(Self.albumAssetCreate) && darf(Self.albumAssetDelete) }
+    var canCreateSharedLinks: Bool { darf(Self.sharedLinkCreate) }
+    var canCreateStacks: Bool { darf(Self.stackCreate) }
 
     func darf(_ recht: String) -> Bool {
         if abgelehnt.contains(recht) { return false }

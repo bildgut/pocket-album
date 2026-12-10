@@ -1,4 +1,5 @@
 import Foundation
+import Nuke
 import SwiftData
 
 /// Legt die Rasterkacheln aller offline gehaltenen Fotos in Nukes Disk-Cache.
@@ -12,8 +13,10 @@ import SwiftData
 @MainActor
 final class PhoneOfflineThumbnailWaermer {
     private var prefetcher: PhoneCoverPrefetcher?
+    private var vorbereitungsTask: Task<Void, Never>?
 
     func waerme(connection: ConnectionManager, container: ModelContainer) {
+        vorbereitungsTask?.cancel()
         prefetcher?.stop()
         guard connection.state.isConnected,
               let client = connection.apiClient,
@@ -21,15 +24,27 @@ final class PhoneOfflineThumbnailWaermer {
             prefetcher = nil
             return
         }
-        let pins = OfflinePinStore.allPins(in: ModelContext(container))
-        let urls = Self.urls(assetIds: pins.map(\.assetIds)) {
-            client.thumbnailURL(assetId: $0, size: .thumbnail)
+        vorbereitungsTask = Task { [weak self] in
+            let uncachedUrls: [URL] = await Task.detached(priority: .utility) {
+                let bgContext = ModelContext(container)
+                let pins = OfflinePinStore.allPins(in: bgContext)
+                let allUrls = Self.urls(assetIds: pins.map(\.assetIds)) {
+                    client.thumbnailURL(assetId: $0, size: .thumbnail)
+                }
+                return allUrls.filter { url in
+                    !pipeline.cache.containsData(for: ImageRequest(url: url))
+                }
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            guard !uncachedUrls.isEmpty else {
+                self.prefetcher = nil
+                return
+            }
+            let neu = PhoneCoverPrefetcher(pipeline: pipeline)
+            self.prefetcher = neu
+            neu.warm(uncachedUrls)
+            AppLogger.cache.info("Offline-Thumbnails vorgewärmt: \(uncachedUrls.count, privacy: .public)")
         }
-        guard !urls.isEmpty else { return }
-        let neu = PhoneCoverPrefetcher(pipeline: pipeline)
-        prefetcher = neu
-        neu.warm(urls)
-        AppLogger.cache.info("Offline-Thumbnails vorgewärmt: \(urls.count, privacy: .public)")
     }
 
     /// Ein Foto kann in mehreren Vermerken stehen (Favorit und „Letzte Tage“) —

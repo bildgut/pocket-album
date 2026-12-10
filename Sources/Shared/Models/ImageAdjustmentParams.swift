@@ -58,6 +58,9 @@ struct ImageAdjustmentParams: Hashable, Sendable {
     // MARK: Analoge Artefakte
     var analogArtifacts: AnalogArtifactParams = AnalogArtifactParams()
 
+    // MARK: Optische Effekte
+    var opticalEffects: OpticalEffectsParams = .identity
+
     // MARK: Identity helpers
 
     var isIdentity: Bool {
@@ -67,7 +70,7 @@ struct ImageAdjustmentParams: Hashable, Sendable {
         saturation == 1 && vibrance == 0 && warmth == 0 && tint == 0 &&
         hsl.isIdentity && splitToning.isIdentity &&
         clarity == 0 && texture == 0 && sharpness == 0 && vignette == 0 && lookID == nil &&
-        analogArtifacts.isIdentity
+        analogArtifacts.isIdentity && opticalEffects.isIdentity
     }
 
     var lightIsModified: Bool {
@@ -80,6 +83,7 @@ struct ImageAdjustmentParams: Hashable, Sendable {
     var splitToningIsModified: Bool { !splitToning.isIdentity }
     var detailIsModified: Bool { clarity != 0 || texture != 0 || sharpness != 0 || vignette != 0 }
     var artifactsAreModified: Bool { !analogArtifacts.isIdentity }
+    var opticalEffectsAreModified: Bool { !opticalEffects.isIdentity }
 
     // MARK: Section resets
 
@@ -90,6 +94,7 @@ struct ImageAdjustmentParams: Hashable, Sendable {
     mutating func resetSplitToning() { splitToning = .identity }
     mutating func resetDetail() { clarity = 0; texture = 0; sharpness = 0; vignette = 0 }
     mutating func resetArtifacts() { analogArtifacts = AnalogArtifactParams() }
+    mutating func resetOpticalEffects() { opticalEffects = .identity }
 
     static let identity = ImageAdjustmentParams()
 }
@@ -131,6 +136,8 @@ extension ImageAdjustmentParams: Codable {
         lookStaerke = try c.decodeIfPresent(Double.self, forKey: .lookStaerke) ?? d.lookStaerke
         analogArtifacts = try c.decodeIfPresent(AnalogArtifactParams.self, forKey: .analogArtifacts)
             ?? d.analogArtifacts
+        opticalEffects = try c.decodeIfPresent(OpticalEffectsParams.self, forKey: .opticalEffects)
+            ?? d.opticalEffects
         if vibrance == 0 { farbModell = FarbModell.aktuell }
     }
 }

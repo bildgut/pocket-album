@@ -1,109 +1,66 @@
-import SwiftUI
+import Nuke
 import NukeUI
+import SwiftUI
 
 /// Eine quadratische Rasterkachel: Thumbnail, Platzhalter solange nichts da ist,
 /// und bei einem Video das Abzeichen mit der Laufzeit.
 ///
-/// Wörtlich aus `PhoneAlbumDetailView` herausgelöst (dort vormals `tile(eintrag:)`,
-/// `videoAbzeichen(dauer:)`, `platzhalter` und `accessibilityLabel(for:)`), weil
-/// der Reiter „Fotos" dieselbe Kachel zeigt. Zwei Kopien derselben ~90 Zeilen
-/// wären zwei Stellen, an denen ein künftiger Fix am Videoabzeichen ausbleiben
-/// kann. Am Verhalten ändert sich dabei nichts — die Beschriftung setzen beide
-/// Aufrufer weiterhin selbst an ihrem Button (`beschriftung(fuer:)`), nicht hier
-/// an der Kachel, damit der Treffertest bleibt, wo er war.
-struct PhoneGridTile: View {
+/// Layout ohne `GeometryReader` über `Color.clear.aspectRatio(1, contentMode: .fit).overlay(...)`
+/// sowie optionaler Direktübergabe von URL/Pipeline, damit Zellen weder doppelte
+/// Layout-Pässe noch `@Environment(ConnectionManager.self)`-Invalidationen auslösen.
+struct PhoneGridTile: View, Identifiable {
 
     let eintrag: PhoneAlbumGridEintrag
+    var id: String { eintrag.id }
 
-    @Environment(ConnectionManager.self) private var connection
+    private let explicitThumbnailURL: URL?
+    private let explicitPipeline: ImagePipeline?
+    private let explicitConnectionState: ConnectionState?
+    private let usesExplicitConfiguration: Bool
 
-    var body: some View {
-        if let url = connection.apiClient?.thumbnailURL(assetId: eintrag.id, size: .thumbnail) {
-            GeometryReader { geo in
-                LazyImage(url: url) { imgState in
-                    if let image = imgState.image {
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    } else if let fehler = imgState.error {
-                        // Der Platzhalter steht auch dann, wenn das Thumbnail
-                        // dauerhaft **fehlt** — für den Nutzer sieht ein Asset
-                        // ohne Vorschau dann aus wie eines, das gerade lädt.
-                        // Beobachtet bei Videos, die der Server nicht in
-                        // Vorschaugröße vorhält: leere Kachel, obwohl das Video
-                        // einwandfrei spielt. Wenigstens im Protokoll soll das
-                        // eine Spur hinterlassen, statt still zu bleiben.
-                        //
-                        // Der `.task` hängt bewusst **nur** am Fehlerzweig: An
-                        // den Platzhalter allgemein gehängt, liefe er für jede
-                        // gerade ladende Kachel einmal leer — in einem Raster
-                        // mit hunderten Kacheln also hunderte Leerläufe.
-                        //
-                        // Nicht mehr direkt `AppLogger`, und nicht mehr
-                        // `localizedDescription`: Das eine ergab 250 Zeilen in
-                        // 10 Minuten, das andere warf genau die Auskunft weg,
-                        // die man dafür braucht („error 0" statt „HTTP 404").
-                        // Beides erklärt ``ThumbnailFehlerDrossel``.
-                        Self.platzhalter
-                            .task(id: eintrag.id) {
-                                ThumbnailFehlerJournal.melde(
-                                    assetId: eintrag.id,
-                                    fehler: fehler,
-                                    // Was die App selbst über ihre Verbindung
-                                    // denkt — die Kachel richtet sich nicht
-                                    // danach, aber das Protokoll soll die
-                                    // Frage „war das Gerät offline?" künftig
-                                    // selbst beantworten können.
-                                    zustand: connection.state
-                                )
-                            }
-                    } else {
-                        Self.platzhalter
-                    }
-                }
-                .pipeline(connection.imagePipeline ?? .shared)
-                .frame(width: geo.size.width, height: geo.size.width)
-                .clipped()
-                .overlay(alignment: .bottomTrailing) {
-                    if eintrag.isVideo {
-                        Self.videoAbzeichen(dauer: VideoDuration.kurzform(eintrag.duration))
-                    }
-                }
-            }
-            .aspectRatio(1, contentMode: .fit)
-        } else {
-            Self.platzhalter
-                .aspectRatio(1, contentMode: .fit)
-                .overlay(alignment: .bottomTrailing) {
-                    if eintrag.isVideo {
-                        Self.videoAbzeichen(dauer: VideoDuration.kurzform(eintrag.duration))
-                    }
-                }
-        }
+    init(eintrag: PhoneAlbumGridEintrag) {
+        self.eintrag = eintrag
+        self.explicitThumbnailURL = nil
+        self.explicitPipeline = nil
+        self.explicitConnectionState = nil
+        self.usesExplicitConfiguration = false
     }
 
-    /// Kennzeichnung einer Videokachel: Symbol und, sofern die Serverangabe
-    /// lesbar war, die Laufzeit.
-    ///
-    /// **Lesbarkeit ohne volle Fläche:** Statt eines Balkens liegt ein
-    /// Verlauf von durchsichtig nach dunkel über der unteren Kante — auf einem
-    /// hellen Bild trägt er die weiße Schrift, auf einem dunklen fällt er kaum
-    /// auf, und in beiden Fällen bleibt das Thumbnail sichtbar. Der zusätzliche
-    /// Schatten fängt den Fall ab, dass unten im Bild selbst etwas sehr Helles
-    /// liegt. Weiß und Schwarz sind hier keine Themenfarben, sondern die
-    /// Werkzeuge der Lesbarkeit — `Marke.akzent` bliebe auf beliebigen Fotos
-    /// gerade nicht zuverlässig lesbar.
+    init(
+        eintrag: PhoneAlbumGridEintrag,
+        thumbnailURL: URL?,
+        pipeline: ImagePipeline,
+        connectionState: ConnectionState = .disconnected
+    ) {
+        self.eintrag = eintrag
+        self.explicitThumbnailURL = thumbnailURL
+        self.explicitPipeline = pipeline
+        self.explicitConnectionState = connectionState
+        self.usesExplicitConfiguration = true
+    }
+
+    var body: some View {
+        Group {
+            if usesExplicitConfiguration {
+                PhoneGridTileBody(
+                    eintrag: eintrag,
+                    url: explicitThumbnailURL,
+                    pipeline: explicitPipeline ?? .shared,
+                    connectionState: explicitConnectionState ?? .disconnected
+                )
+            } else {
+                PhoneGridTileEnvWrapper(eintrag: eintrag)
+            }
+        }
+        .phoneViewerZoomAnchor(assetId: eintrag.id)
+    }
+
     @ViewBuilder
     static func videoAbzeichen(dauer: String?) -> some View {
         HStack(spacing: 3) {
             Image(systemName: "play.fill")
-                // Bewusst `.caption2` und keine feste Punktgröße: Die Zahl
-                // daneben wächst mit den Textgrößen mit, ein `size: 9` täte es
-                // nicht — bei Barrierefreiheits-Schriftgrößen liefen Symbol und
-                // Zeit sonst auseinander, und die Zeile überragte den Verlauf,
-                // auf den sie sich für den Kontrast verlässt.
                 .font(.caption2.weight(.bold))
             if let dauer {
-                // Wie im Kopf: immer eine Variable, nie ein Literal — SwiftUI
-                // parst Text-Literale als Markdown.
                 Text(dauer)
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
@@ -125,15 +82,69 @@ struct PhoneGridTile: View {
         }
     }
 
-    /// Setzen die Aufrufer an ihrem Button, nicht diese Kachel an sich selbst —
-    /// siehe Kommentar am Typ.
+    /// Setzen die Aufrufer an ihrem Button, nicht diese Kachel an sich selbst.
     static func beschriftung(fuer eintrag: PhoneAlbumGridEintrag) -> String {
         guard eintrag.isVideo else { return String(localized: "Photo") }
-        guard let dauer = VideoDuration.kurzform(eintrag.duration) else { return String(localized: "Video") }
+        guard let dauer = eintrag.dauerKurz else { return String(localized: "Video") }
         return String(localized: "Video, \(dauer)")
     }
 
     static var platzhalter: some View {
         Rectangle().fill(Marke.akzent.opacity(0.12))
+    }
+}
+
+private struct PhoneGridTileEnvWrapper: View {
+    let eintrag: PhoneAlbumGridEintrag
+    @Environment(ConnectionManager.self) private var connection
+
+    var body: some View {
+        PhoneGridTileBody(
+            eintrag: eintrag,
+            url: connection.apiClient?.thumbnailURL(assetId: eintrag.id, size: .thumbnail),
+            pipeline: connection.imagePipeline ?? .shared,
+            connectionState: connection.state
+        )
+    }
+}
+
+private struct PhoneGridTileBody: View {
+    let eintrag: PhoneAlbumGridEintrag
+    let url: URL?
+    let pipeline: ImagePipeline
+    let connectionState: ConnectionState
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let url {
+                    LazyImage(url: url) { imgState in
+                        if let image = imgState.image {
+                            image.resizable().aspectRatio(contentMode: .fill)
+                        } else if let fehler = imgState.error {
+                            PhoneGridTile.platzhalter
+                                .task(id: eintrag.id) {
+                                    ThumbnailFehlerJournal.melde(
+                                        assetId: eintrag.id,
+                                        fehler: fehler,
+                                        zustand: connectionState
+                                    )
+                                }
+                        } else {
+                            PhoneGridTile.platzhalter
+                        }
+                    }
+                    .pipeline(pipeline)
+                } else {
+                    PhoneGridTile.platzhalter
+                }
+            }
+            .clipped()
+            .overlay(alignment: .bottomTrailing) {
+                if eintrag.isVideo {
+                    PhoneGridTile.videoAbzeichen(dauer: eintrag.dauerKurz)
+                }
+            }
     }
 }

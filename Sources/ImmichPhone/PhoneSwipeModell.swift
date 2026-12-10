@@ -513,6 +513,7 @@ final class PhoneSwipeModell {
 /// direkt in `Text("…")` als Markdown.
 enum PhoneSwipeTexts {
     static let einstieg = String(localized: "Review 30 Days")
+    static let einstiegUntertitel = String(localized: "Collect favorites & sort out")
     static let modusFavoriten = String(localized: "Favorites")
     static let modusAussortieren = String(localized: "Sort Out")
 

@@ -21,14 +21,7 @@ final class SichereWeiterleitung: NSObject, URLSessionTaskDelegate, Sendable {
 
     /// Die Regel, ohne Session prüfbar.
     static func erlaubt(von alt: URL?, nach neu: URL?) -> Bool {
-        guard let alt, let neu,
-              let altHost = alt.host()?.lowercased(),
-              let neuHost = neu.host()?.lowercased() else { return false }
-        guard altHost == neuHost else { return false }
-        let altSchema = alt.scheme?.lowercased()
-        let neuSchema = neu.scheme?.lowercased()
-        if altSchema == "https" && neuSchema != "https" { return false }
-        return neuSchema == "https" || neuSchema == "http"
+        SafeRedirectRule.isAllowed(from: alt, to: neu)
     }
 
     func urlSession(
@@ -45,6 +38,21 @@ final class SichereWeiterleitung: NSObject, URLSessionTaskDelegate, Sendable {
             AppLogger.api.warning("Weiterleitung abgelehnt: \(von?.host() ?? "?", privacy: .public) → \(request.url?.host() ?? "?", privacy: .public) (\(request.url?.scheme ?? "?", privacy: .public))")
             completionHandler(nil)
         }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        ServerTrust.answer(challenge)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        ServerTrust.answer(challenge)
     }
 }
 

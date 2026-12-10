@@ -60,6 +60,8 @@ struct PhoneFavoritenView: View {
 
     @Environment(ConnectionManager.self) private var connection
     @State private var feed = PhonePhotoFeed()
+    @State private var collageAuswahl = PhoneCollageAuswahl()
+    @State private var collageAnfrage: PhoneCollageAnfrage?
 
     private var istOffline: Bool { connection.state.isOffline }
 
@@ -70,11 +72,13 @@ struct PhoneFavoritenView: View {
                 PhoneZuletztInhalt(kind: .favoriten, targetId: OfflineQuellenFilter.favoritenTargetId,
                                    leerText: String(localized: "Favorites load directly from the server."))
             } else {
-                ScrollView {
-                    PhoneFeedRaster(feed: feed, apiClient: apiClient, istOffline: istOffline)
-                }
-                .overlay {
-                    if feed.abschnitte.isEmpty { leerzustand }
+                PhoneFeedScrollContainer(
+                    feed: feed,
+                    apiClient: apiClient,
+                    istOffline: istOffline,
+                    auswahl: collageAuswahl
+                ) {
+                    leerzustand
                 }
             }
         }
@@ -82,6 +86,26 @@ struct PhoneFavoritenView: View {
         .navigationBarTitleDisplayMode(.inline)
         .offlineQuelleKnopf(kind: .favoriten, targetId: OfflineQuellenFilter.favoritenTargetId,
                             titel: PhoneOrtsTexts.favoriten)
+        .overlay(alignment: .bottom) {
+            if !istOffline {
+                PhoneCollageOverlayPill(auswahl: collageAuswahl) {
+                    collageAnfrage = PhoneCollageAnfrage(
+                        photos: collageAuswahl.inputs(aus: feed),
+                        albumTitle: PhoneOrtsTexts.favoriten
+                    )
+                }
+            }
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: collageAuswahl.istAktiv)
+        .fullScreenCover(item: $collageAnfrage) { anfrage in
+            PhoneBentoCollageSheet(
+                photos: anfrage.photos,
+                albumTitle: anfrage.albumTitle,
+                apiClient: apiClient,
+                onDone: { collageAuswahl.beende() },
+                onPhotosChanged: { collageAuswahl.sync(ids: $0) }
+            )
+        }
         .refreshable {
             await feed.ladeVonVorne(apiClient: apiClient)
         }

@@ -94,6 +94,9 @@ enum ApplePhotoDeletionVerdict: Equatable, Hashable, CaseIterable {
     /// ändert daran nichts — hier entscheidet der Nutzer, nicht der Code.
     case keineResource
     case serverAntwortetNicht
+    /// Die Originaldatei auf dem Server ist laut 1-Byte-Probe (`Range: bytes=0-0`)
+    /// nicht lesbar (0 Bytes oder 404/410/500), obwohl Metadaten und Checksum vorliegen.
+    case serverDateiNichtLesbar
     /// Das Foto liegt gar nicht mehr in Apple Photos (L1) — in einem früheren Lauf
     /// bereits gelöscht. Kein Fehler, aber auch nichts zu tun: Ohne eigenen Grund
     /// fiele bei einem fortgesetzten Lauf der halbe Bericht unter den Tisch.
@@ -163,6 +166,7 @@ enum ApplePhotoDeletionVerdict: Equatable, Hashable, CaseIterable {
         case .nichtLesbarUnvollständig: return "Original unvollständig gelesen"
         case .keineResource:           return "Keine lesbare Originaldatei"
         case .serverAntwortetNicht:    return "Server nicht erreichbar"
+        case .serverDateiNichtLesbar:  return "Originaldatei auf dem Server nicht lesbar"
         case .nichtMehrInApplePhotos:  return "Nicht mehr in Apple Photos"
         case .inGeteilterMediathek:    return "In gemeinsamer Mediathek — bleibt erhalten"
         case .mediathekNichtPrüfbar:   return "Mediathek-Zugehörigkeit nicht prüfbar"
@@ -200,6 +204,7 @@ enum ApplePhotoDeletionVerdict: Equatable, Hashable, CaseIterable {
         case .nichtLesbarUnvollständig:    return "nichtLesbarUnvollstaendig"
         case .keineResource:               return "keineResource"
         case .serverAntwortetNicht:        return "serverAntwortetNicht"
+        case .serverDateiNichtLesbar:      return "serverDateiNichtLesbar"
         case .nichtMehrInApplePhotos:      return "nichtMehrInApplePhotos"
         case .inGeteilterMediathek:        return "inGeteilterMediathek"
         case .mediathekNichtPrüfbar:       return "mediathekNichtPruefbar"

@@ -146,6 +146,69 @@ enum DuplicateMatcher {
         )
     }
 
+    /// Entfernt gelöschte Assets inkrementell aus einem bestehenden Scan-Ergebnis,
+    /// ohne den gesamten Bestand neu abzugleichen.
+    ///
+    /// Löschen kann niemals neue Duplikatpaare erzeugen: Unberührte Gruppen bleiben
+    /// unverändert; betroffene Gruppen werden auf ihre verbleibenden Mitglieder neu
+    /// bewertet oder entfernt, sobald weniger als zwei Exemplare übrig bleiben.
+    static func pruning(
+        _ result: DupeScanResult,
+        removing removedIds: Set<String>,
+        byId: [String: DupeScanRow]
+    ) -> DupeScanResult {
+        guard !removedIds.isEmpty else { return result }
+
+        func prune(_ groups: [DupeGroup], mode: DupeMode) -> [DupeGroup] {
+            var changed = false
+            var out: [DupeGroup] = []
+            out.reserveCapacity(groups.count)
+            for group in groups {
+                guard group.assetIds.contains(where: { removedIds.contains($0) }) else {
+                    out.append(group)
+                    continue
+                }
+                changed = true
+                let remaining = group.assetIds.filter { !removedIds.contains($0) }
+                guard remaining.count >= 2,
+                      let rebuilt = makeGroup(assetIds: remaining, mode: mode, byId: byId)
+                else { continue }
+                out.append(rebuilt)
+            }
+            if changed {
+                out.sort {
+                    $0.reclaimableBytes == $1.reclaimableBytes
+                        ? $0.id < $1.id
+                        : $0.reclaimableBytes > $1.reclaimableBytes
+                }
+            }
+            return out
+        }
+
+        let exact = prune(result.exactGroups, mode: .exact)
+        let similar = prune(result.similarGroups, mode: .similar)
+        let suppressed: [DupeSuppressedGroup] = result.suppressed.compactMap { entry in
+            guard entry.group.assetIds.contains(where: { removedIds.contains($0) }) else {
+                return entry
+            }
+            let remaining = entry.group.assetIds.filter { !removedIds.contains($0) }
+            guard remaining.count >= 2,
+                  let rebuilt = makeGroup(assetIds: remaining, mode: entry.group.mode, byId: byId)
+            else { return nil }
+            return DupeSuppressedGroup(group: rebuilt, reason: entry.reason)
+        }
+
+        return DupeScanResult(
+            exactGroups: exact,
+            similarGroups: similar,
+            suppressed: suppressed,
+            scannedRows: max(0, result.scannedRows - removedIds.count),
+            candidatePairCount: result.candidatePairCount,
+            skippedOversizedBuckets: result.skippedOversizedBuckets,
+            rowsWithoutThumbhash: result.rowsWithoutThumbhash
+        )
+    }
+
     // MARK: - Buckets
 
     /// Kandidatenpaare entstehen über fünf Buckets statt über n² Vergleiche.
@@ -717,7 +780,11 @@ enum DuplicateMatcher {
     // eine der drei Formeln übergeht Favoriten vollständig.
 
     static let keeperWeightFavorite = 150.0
-    static let keeperWeightEdited = 40.0
+    /// Wiegt schwerer als `keeperWeightFavorite`: Der Favoritenstatus wird beim
+    /// Aufräumen automatisch über `DuplicateActionService.mergePlan` auf das
+    /// bleibende Exemplar übertragen — eine bearbeitete Fassung geht dagegen
+    /// unwiederbringlich verloren, wenn das unbearbeitete Original gewinnt.
+    static let keeperWeightEdited = 200.0
     /// Apples flachgerechneter Export wiegt weniger als eine echte
     /// Bearbeitungsfassung — siehe `isFlattenedRender`.
     static let keeperWeightRender = 20.0
@@ -734,9 +801,6 @@ enum DuplicateMatcher {
     /// Ab welchem Pixelverhältnis ein Geschwister als *die* höher aufgelöste
     /// Fassung gilt und der Bearbeitungsbonus entfällt.
     static let keeperResolutionGapFactor = 2.0
-    /// Ab welchem Größenverhältnis ein unbearbeitetes Original (>= gleiche Auflösung)
-    /// einen stärker komprimierten `_edited`-Export beim Bearbeitungsbonus aussticht.
-    static let keeperSizeGapFactor = 1.15
 
     /// Ein Dateibündel der Pixel-Kamera: mehrere Dateien zu **einer** Aufnahme,
     /// verbunden über den Namensstamm.
@@ -802,9 +866,7 @@ enum DuplicateMatcher {
         // von „bearbeitet", soll aber den kleineren Bonus bekommen.
         if isFlattenedRender(row.fileName) {
             score += keeperWeightRender
-        } else if isEditedVersion(row.fileName),
-                  !isOutresolvedBy(row, in: group),
-                  !isOutsizedByOriginal(row, in: group) {
+        } else if isEditedVersion(row.fileName), !isOutresolvedBy(row, in: group) {
             score += keeperWeightEdited
         }
         if leadsBundle(row, in: group) { score += keeperWeightBundleMain }
@@ -863,22 +925,6 @@ enum DuplicateMatcher {
         return group.contains { other in
             guard other.id != row.id, let fremd = other.megapixels else { return false }
             return fremd >= eigen * keeperResolutionGapFactor
-        }
-    }
-
-    /// Ob ein unbearbeitetes Original in gleicher oder höherer Auflösung deutlich größer
-    /// als die `_edited`-Fassung ist — z. B. wenn ein Export stark herunterkomprimiert wurde.
-    private static func isOutsizedByOriginal(_ row: DupeScanRow, in group: [DupeScanRow]) -> Bool {
-        guard let eigenSize = row.fileSize, eigenSize > 0 else { return false }
-        return group.contains { other in
-            guard other.id != row.id,
-                  !isEditedVersion(other.fileName),
-                  !isFlattenedRender(other.fileName),
-                  let otherSize = other.fileSize else { return false }
-            if let eigenMP = row.megapixels, eigenMP > 0, let otherMP = other.megapixels {
-                guard otherMP >= eigenMP * 0.95 else { return false }
-            }
-            return Double(otherSize) >= Double(eigenSize) * keeperSizeGapFactor
         }
     }
 

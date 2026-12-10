@@ -1,5 +1,6 @@
 import Foundation
 import CoreImage
+import Dispatch
 
 /// Version der Farbrechnung, die ein Regler-Satz erwartet. Gespeicherte Bearbeitungen werden
 /// beim Weiterbearbeiten aus dem Original neu gerendert — ändert sich die Rechnung eines
@@ -49,22 +50,49 @@ enum FarbCube {
 
     // MARK: - Würfel
 
+    private struct SendableFloatBuffer: @unchecked Sendable {
+        let base: UnsafeMutablePointer<Float>
+    }
+
     /// RGBA-Float-Würfel (dimension³ × 4 Floats, Rot läuft am schnellsten).
     static func makeCubeData(vibrance: Double, saturation: Double = 1.0, dimension: Int = 64) -> Data {
         let dim = max(2, dimension)
         var cube = [Float](repeating: 0, count: dim * dim * dim * 4)
         let last = Double(dim - 1)
-        var offset = 0
-        for b in 0 ..< dim {
-            for g in 0 ..< dim {
-                for r in 0 ..< dim {
-                    let out = adjust(r: Double(r) / last, g: Double(g) / last, b: Double(b) / last,
-                                     vibrance: vibrance, saturation: saturation)
-                    cube[offset] = Float(out.0)
-                    cube[offset + 1] = Float(out.1)
-                    cube[offset + 2] = Float(out.2)
-                    cube[offset + 3] = 1
-                    offset += 4
+        if dim >= 16 {
+            cube.withUnsafeMutableBufferPointer { buf in
+                let sendableBuf = SendableFloatBuffer(base: buf.baseAddress!)
+                DispatchQueue.concurrentPerform(iterations: dim) { b in
+                    let base = sendableBuf.base
+                    let bf = Double(b) / last
+                    var offset = b * dim * dim * 4
+                    for g in 0 ..< dim {
+                        let gf = Double(g) / last
+                        for r in 0 ..< dim {
+                            let out = adjust(r: Double(r) / last, g: gf, b: bf,
+                                             vibrance: vibrance, saturation: saturation)
+                            base[offset] = Float(out.0)
+                            base[offset + 1] = Float(out.1)
+                            base[offset + 2] = Float(out.2)
+                            base[offset + 3] = 1
+                            offset += 4
+                        }
+                    }
+                }
+            }
+        } else {
+            var offset = 0
+            for b in 0 ..< dim {
+                for g in 0 ..< dim {
+                    for r in 0 ..< dim {
+                        let out = adjust(r: Double(r) / last, g: Double(g) / last, b: Double(b) / last,
+                                         vibrance: vibrance, saturation: saturation)
+                        cube[offset] = Float(out.0)
+                        cube[offset + 1] = Float(out.1)
+                        cube[offset + 2] = Float(out.2)
+                        cube[offset + 3] = 1
+                        offset += 4
+                    }
                 }
             }
         }

@@ -5,6 +5,8 @@ import CoreGraphics
 /// Based on the ThumbHash algorithm: https://evanw.github.io/thumbhash/
 enum ThumbhashDecoder {
 
+    private static let srgbColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+
     private static let cache: NSCache<NSString, PlatformImage> = {
         let c = NSCache<NSString, PlatformImage>()
         c.countLimit = 5000
@@ -15,6 +17,22 @@ enum ThumbhashDecoder {
     /// O(1) and safe to call on the main thread. Returns nil on cache miss.
     static func cachedImage(for base64: String) -> PlatformImage? {
         cache.object(forKey: base64 as NSString)
+    }
+
+    /// Extrahiert die dominante DC-Grundfarbe eines ThumbHash direkt als `CGColor` —
+    /// ohne Bitmap-Allokation, `CGContext` oder `Task.detached`-Overhead (~100 ns).
+    static func dominantColor(base64: String) -> CGColor? {
+        guard let data = Data(base64Encoded: base64), data.count >= 5 else { return nil }
+        let header = UInt32(data[0]) | (UInt32(data[1]) << 8) | (UInt32(data[2]) << 16)
+        let l = Double(header & 63) / 63.0
+        let p = Double((header >> 6) & 63) / 63.0 - 0.5
+        let q = Double((header >> 12) & 63) / 63.0 - 0.5
+
+        let r = max(0, min(1, l + 0.6774 * p + 0.7326 * q))
+        let g = max(0, min(1, l - 0.1575 * p - 0.4683 * q))
+        let b = max(0, min(1, l - 0.9523 * p + 0.6553 * q))
+        let components: [CGFloat] = [r, g, b, 1.0]
+        return CGColor(colorSpace: srgbColorSpace, components: components)
     }
 
     /// Decode a Base64-encoded thumbhash into a platform image placeholder (cached).
@@ -61,18 +79,19 @@ enum ThumbhashDecoder {
 
         // Create a pre-rendered bitmap directly — avoids NSImage drawing handler
         // which would re-execute on every render and cause main-thread hitches
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
+        guard let ctx = CGContext(
                   data: nil,
                   width: width,
                   height: height,
                   bitsPerComponent: 8,
                   bytesPerRow: width * 4,
-                  space: colorSpace,
+                  space: srgbColorSpace,
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               ) else { return nil }
 
-        ctx.setFillColor(red: r, green: g, blue: b, alpha: 1.0)
+        if let fillColor = CGColor(colorSpace: srgbColorSpace, components: [r, g, b, 1.0]) {
+            ctx.setFillColor(fillColor)
+        }
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
 
         guard let cgImage = ctx.makeImage() else { return nil }

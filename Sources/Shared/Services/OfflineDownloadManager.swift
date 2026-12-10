@@ -794,16 +794,7 @@ actor OfflineDownloadManager {
         do {
             let detail = try await apiClient.getAlbumDetail(id: pin.targetId)
 
-            for asset in detail.assets {
-                let assetId = asset.id
-                var descriptor = FetchDescriptor<CachedAsset>(predicate: #Predicate { $0.assetId == assetId })
-                descriptor.fetchLimit = 1
-                if let existing = try? bgContext.fetch(descriptor).first {
-                    _ = existing.update(from: asset)
-                } else {
-                    bgContext.insert(CachedAsset(from: asset))
-                }
-            }
+            Self.upsertCachedAssets(detail.assets, in: bgContext)
 
             pin.assetIds = detail.assets.map(\.id)
             pin.displayName = detail.albumName
@@ -873,17 +864,11 @@ actor OfflineDownloadManager {
                     cursor: cursor,
                     size: 1000
                 ))
-                for asset in seite.items ?? [] {
-                    let assetId = asset.id
-                    var descriptor = FetchDescriptor<CachedAsset>(predicate: #Predicate { $0.assetId == assetId })
-                    descriptor.fetchLimit = 1
-                    if let existing = try? bgContext.fetch(descriptor).first {
-                        _ = existing.update(from: asset)
-                    } else {
-                        bgContext.insert(CachedAsset(from: asset))
-                    }
+                let items = seite.items ?? []
+                Self.upsertCachedAssets(items, in: bgContext)
+                for asset in items {
                     if asset.isVideo && !videosAuch { continue }
-                    ids.append(assetId)
+                    ids.append(asset.id)
                 }
                 // Ende: nil **oder** leer (siehe `PhonePhotoFeed`).
                 guard let weiter = seite.nextCursor, !weiter.isEmpty else { break }
@@ -895,6 +880,66 @@ actor OfflineDownloadManager {
         } catch {
             pin.lastError = String(localized: "Couldn't load \(pin.displayName) from the server: \(error.localizedDescription)")
             AppLogger.cache.error("OfflineDownloadManager: Auflösung „\(pin.pinId)“ fehlgeschlagen: \(error)")
+        }
+    }
+
+    /// Lädt `CachedAsset`-Einträge für eine ID-Liste gebündelt in 500er-Paketen (`IN`-Abfragen)
+    /// statt einzeln (`N+1`) oder mit unbegrenztem Prädikat.
+    static func fetchCachedAssets(
+        ids: [String],
+        excludeTrashed: Bool = false,
+        in context: ModelContext
+    ) -> [CachedAsset] {
+        guard !ids.isEmpty else { return [] }
+        var uniqueIds: [String] = []
+        uniqueIds.reserveCapacity(ids.count)
+        var seen = Set<String>()
+        seen.reserveCapacity(ids.count)
+        for id in ids where seen.insert(id).inserted {
+            uniqueIds.append(id)
+        }
+
+        var result: [CachedAsset] = []
+        result.reserveCapacity(uniqueIds.count)
+        let batchSize = 500
+        for start in stride(from: 0, to: uniqueIds.count, by: batchSize) {
+            let chunk = Array(uniqueIds[start ..< min(start + batchSize, uniqueIds.count)])
+            let descriptor: FetchDescriptor<CachedAsset>
+            if excludeTrashed {
+                descriptor = FetchDescriptor<CachedAsset>(
+                    predicate: #Predicate<CachedAsset> { chunk.contains($0.assetId) && $0.isTrashed == false }
+                )
+            } else {
+                descriptor = FetchDescriptor<CachedAsset>(
+                    predicate: #Predicate<CachedAsset> { chunk.contains($0.assetId) }
+                )
+            }
+            if let matches = try? context.fetch(descriptor) {
+                result.append(contentsOf: matches)
+            }
+        }
+        return result
+    }
+
+    /// Fügt Assets aus Alben oder Suchläufen gebündelt in SwiftData ein bzw. frischt sie auf,
+    /// statt pro Asset eine einzelne Abfrage (`N+1`) abzusetzen.
+    static func upsertCachedAssets(_ assets: [Asset], in bgContext: ModelContext) {
+        guard !assets.isEmpty else { return }
+        let matches = fetchCachedAssets(ids: assets.map(\.id), in: bgContext)
+        var existingById: [String: CachedAsset] = [:]
+        existingById.reserveCapacity(matches.count + assets.count)
+        for match in matches {
+            existingById[match.assetId] = match
+        }
+
+        for asset in assets {
+            if let existing = existingById[asset.id] {
+                _ = existing.update(from: asset)
+            } else {
+                let inserted = CachedAsset(from: asset)
+                bgContext.insert(inserted)
+                existingById[asset.id] = inserted
+            }
         }
     }
 

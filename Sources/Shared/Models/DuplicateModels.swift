@@ -49,6 +49,12 @@ struct DupeScanRow: Sendable, Equatable, Identifiable {
         return Double(width * height) / 1_000_000
     }
 
+    /// Ob die Datei ein Kamera-RAW-Format trägt (`.RAF`, `.DNG`, `.ARW`, `.CR2`, …).
+    /// Nutzt dieselbe Liste (`MIMEType.rawExtensions`) wie Smart-Alben und Medienarten.
+    var isRaw: Bool {
+        type != .video && MediaType.isRawFile(fileName: fileName, path: nil)
+    }
+
     /// Die drei Werte, die zusammen den fehlenden `checksum` ersetzen.
     ///
     /// Gleiche Bytezahl **und** gleiche Maße **und** gleicher Typ trifft bei
@@ -370,6 +376,31 @@ enum DupeCategoryFilter: String, Sendable, CaseIterable, Identifiable {
         case .identisch: return "100 % Identisch"
         case .formatOderGroesse: return "Format / Größe"
         case .bearbeitet: return "Bearbeitet + Original"
+        }
+    }
+}
+
+/// Gruppengrößen-Filter für die Anzeige (kein Rematch nötig).
+enum DupeGroupSizeFilter: String, Sendable, CaseIterable, Identifiable {
+    case alle
+    case nurPaare
+    case dreiOderMehr
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .alle: return "Alle"
+        case .nurPaare: return "Nur Paare (2)"
+        case .dreiOderMehr: return "3+"
+        }
+    }
+
+    func matches(count: Int) -> Bool {
+        switch self {
+        case .alle: return true
+        case .nurPaare: return count == 2
+        case .dreiOderMehr: return count >= 3
         }
     }
 }

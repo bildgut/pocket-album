@@ -44,9 +44,15 @@ struct PhoneSettingsView: View {
     /// rechnet die Summe neu.
     @Query(sort: \OfflinePin.pinnedAt) private var pins: [OfflinePin]
 
+    private struct KennzahlSchluessel: Equatable {
+        let pinIds: [String]
+        let syncAktiv: Bool
+    }
+
     /// Die Zahlen zu den Vermerken. Außerhalb des View-Bodys berechnet: Jede Zeile
     /// kostet einen Fetch über alle Assets mit lokaler Datei.
     @State private var quellen: [PhoneOfflineQuelle] = []
+    @State private var zusammenfassung = PhoneStorageSummary(eintraege: [])
 
     /// Zählt jede Neuberechnung hoch. Ein Lauf, der nach seinem `await` eine andere
     /// Zahl vorfindet, wurde überholt und verwirft sein Ergebnis — siehe
@@ -54,13 +60,15 @@ struct PhoneSettingsView: View {
     @State private var berechnungsLauf: UInt64 = 0
     @State private var zeigtAbmeldeFrage = false
     @State private var zeigtVorspann = false
+    @State private var wartendeUploads = 0
+    @State private var zeigtDateienDeaktivierenWarnung = false
+    @State private var zeigtAbmeldeUploadWarnung = false
+    @State private var ausstehendeUploadsWarnungAnzahl = 0
 
     @AppStorage(PhoneReiterWahl.startReiterSchluessel, store: AppEnvironment.defaults)
     private var startReiterRohwert: String = PhoneReiter.fotos.rawValue
 
-    private var zusammenfassung: PhoneStorageSummary {
-        PhoneStorageSummary(eintraege: quellen.map(\.eintrag))
-    }
+    private var driveService: PhoneDriveService { PhoneDriveService.shared }
 
     private var status: PhoneServerStatus {
         PhoneServerStatus.from(connection.state)
@@ -71,6 +79,7 @@ struct PhoneSettingsView: View {
             List {
                 serverAbschnitt
                 offlineAbschnitt
+                dateienUndMessagesAbschnitt
                 darstellungAbschnitt
                 orteAbschnitt
                 abmeldeAbschnitt
@@ -84,19 +93,38 @@ struct PhoneSettingsView: View {
         .fullScreenCover(isPresented: $zeigtVorspann) {
             OnboardingVorspann(letzterKnopf: OnboardingTexts.fertigKnopf) { zeigtVorspann = false }
         }
-        // Die IDs statt `pins.count` wie am Mac: Wird ein Album freigegeben und
-        // gleichzeitig ein anderes gepinnt, bliebe die Zahl gleich und die Zeilen
-        // zeigten weiter das alte Album.
-        .task(id: pins.map(\.pinId)) {
+        // Die IDs statt `pins.count` wie am Mac, kombiniert mit `OfflineSyncProgress.isActive`,
+        // damit Öffnen und Sync-Abschluss nicht zwei parallele Läufe anstoßen.
+        .task(id: KennzahlSchluessel(pinIds: pins.map(\.pinId), syncAktiv: OfflineSyncProgress.shared.isActive)) {
             await kennzahlenNeuBerechnen()
         }
-        // Nach dem Ende eines Downloadlaufs stimmen „vorhanden" und die Bytes nicht
-        // mehr — dieselbe Verdrahtung wie im Albumraster
-        // (`PhoneAlbumGridView.onChange(of: OfflineSyncProgress.shared.isActive)`).
-        .task(id: OfflineSyncProgress.shared.isActive) {
-            if !OfflineSyncProgress.shared.isActive {
-                await kennzahlenNeuBerechnen()
+        .task {
+            await aktualisiereDateienStatus()
+        }
+        .alert(
+            "Ausstehende Uploads entfernen?",
+            isPresented: $zeigtDateienDeaktivierenWarnung
+        ) {
+            Button("Deaktivieren", role: .destructive) {
+                Task {
+                    await driveService.disable()
+                    await aktualisiereDateienStatus()
+                }
             }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text(verbatim: "In der Dateien-App warten noch \(ausstehendeUploadsWarnungAnzahl) Datei(en) auf den Upload. Beim Deaktivieren werden diese aus dem Dateien-Bereich entfernt.")
+        }
+        .alert(
+            "Ausstehende Uploads in Dateien",
+            isPresented: $zeigtAbmeldeUploadWarnung
+        ) {
+            Button("Trotzdem fortfahren", role: .destructive) {
+                zeigtAbmeldeFrage = true
+            }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text(verbatim: "In der Dateien-App warten noch \(ausstehendeUploadsWarnungAnzahl) Datei(en) auf den Upload. Beim Abmelden werden diese aus dem Dateien-Bereich entfernt.")
         }
     }
 
@@ -179,6 +207,110 @@ struct PhoneSettingsView: View {
         }
     }
 
+    // MARK: - Dateien-App & iMessage
+
+    private var dateienUndMessagesAbschnitt: some View {
+        Section {
+            Toggle(
+                "In Dateien-App anzeigen",
+                isOn: Binding(
+                    get: { driveService.isEnabled },
+                    set: { newValue in
+                        if newValue {
+                            Task {
+                                await driveService.enable(connection: connection)
+                                await aktualisiereDateienStatus()
+                            }
+                        } else {
+                            Task {
+                                let pending = await driveService.filesWaitingInUpload()
+                                if pending > 0 {
+                                    ausstehendeUploadsWarnungAnzahl = pending
+                                    zeigtDateienDeaktivierenWarnung = true
+                                } else {
+                                    await driveService.disable()
+                                    await aktualisiereDateienStatus()
+                                }
+                            }
+                        }
+                    }
+                )
+            )
+            .disabled(driveService.isBusy)
+
+            let gate = ScopeActionGate(rechte: connection.keyRechte)
+            Toggle(
+                "Upload-Ordner in Dateien",
+                isOn: Binding(
+                    get: { driveService.uploadEnabled },
+                    set: { newValue in
+                        Task {
+                            await driveService.setUploadEnabled(newValue, connection: connection)
+                            await aktualisiereDateienStatus()
+                        }
+                    }
+                )
+            )
+            .disabled(driveService.isBusy || !driveService.isEnabled || !gate.canUploadAssets)
+
+            Toggle(
+                "Hochgeladene Ordner als Alben anlegen",
+                isOn: Binding(
+                    get: { driveService.uploadFoldersAsAlbums },
+                    set: { newValue in
+                        Task {
+                            await driveService.setUploadFoldersAsAlbums(newValue, connection: connection)
+                        }
+                    }
+                )
+            )
+            .disabled(driveService.isBusy || !driveService.isEnabled || !driveService.uploadEnabled || !gate.canCreateUploadAlbum)
+
+            LabeledContent("Wartende Uploads") {
+                Text(verbatim: "\(wartendeUploads)")
+                    .monospacedDigit()
+                    .foregroundStyle(wartendeUploads > 0 ? Color.orange : Color.secondary)
+            }
+
+            Button {
+                Task { await driveService.showInFiles() }
+            } label: {
+                Label("In Dateien öffnen", systemImage: "folder")
+            }
+            .disabled(driveService.isBusy || !driveService.isEnabled)
+
+            if driveService.isEnabled && driveService.needsFilesEnable {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundStyle(.orange)
+                    Text(verbatim: "In der Dateien-App noch deaktiviert: Öffne „Dateien“ → Durchsuchen → Bearbeiten und aktiviere „Immich“.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let error = driveService.lastError, !error.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(verbatim: error)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("Dateien-App & iMessage")
+        } footer: {
+            Text("Bindet deine Immich-Mediathek samt Upload-Ordner in die iOS-Dateien-App ein und teilt die Anmeldung mit der iMessage-Erweiterung.")
+                .font(.caption)
+        }
+    }
+
+    private func aktualisiereDateienStatus() async {
+        await driveService.refreshDomainStatus()
+        wartendeUploads = await driveService.filesWaitingInUpload()
+    }
+
     // MARK: - Darstellung
 
     private var darstellungAbschnitt: some View {
@@ -235,9 +367,15 @@ struct PhoneSettingsView: View {
     private var abmeldeAbschnitt: some View {
         Section {
             Button(role: .destructive) {
-                // Setzt NUR das Flag. Das Abmelden selbst steht ausschließlich
-                // im Bestätigungsknopf des Blattes unten.
-                zeigtAbmeldeFrage = true
+                Task {
+                    let pending = await driveService.filesWaitingInUpload()
+                    if pending > 0 {
+                        ausstehendeUploadsWarnungAnzahl = pending
+                        zeigtAbmeldeUploadWarnung = true
+                    } else {
+                        zeigtAbmeldeFrage = true
+                    }
+                }
             } label: {
                 Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
             }
@@ -273,6 +411,7 @@ struct PhoneSettingsView: View {
     /// lädt (`PhonePhotoFeed.brauchtNeuladen`). Dasselbe gilt für den
     /// Orte-Reiter, dessen Katalog sonst die Orte des Vorkontos zeigte.
     private func abmelden(auchOriginale: Bool) async {
+        await driveService.removeOnDisconnect()
         await AccountDataPurge.abmeldenUndAufraeumen(
             umfang: AccountDataPurge.Umfang(offlineOriginale: auchOriginale),
             connection: connection,
@@ -292,7 +431,7 @@ struct PhoneSettingsView: View {
         Section {
             Button(OnboardingTexts.vorspannErneut) { zeigtVorspann = true }
             LabeledContent("Version") {
-                Text(versionText)
+                Text(Self.versionText)
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -300,9 +439,8 @@ struct PhoneSettingsView: View {
         }
     }
 
-    /// Aus dem Bundle, nicht fest verdrahtet — sonst zeigte die Zeile nach der
-    /// nächsten Versionserhöhung in `project.yml` etwas Falsches.
-    private var versionText: String {
+    /// Aus dem Bundle, nicht fest verdrahtet — einmalig berechnet.
+    private static let versionText: String = {
         let info = Bundle.main.infoDictionary
         let kurz = (info?["CFBundleShortVersionString"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -315,7 +453,7 @@ struct PhoneSettingsView: View {
         case let (nil, b?): return String(localized: "Build \(b)")
         case (nil, nil):    return String(localized: "unknown")
         }
-    }
+    }()
 
     // MARK: - Zahlen
 
@@ -334,6 +472,7 @@ struct PhoneSettingsView: View {
     private func kennzahlenNeuBerechnen() async {
         guard !pins.isEmpty else {
             quellen = []
+            zusammenfassung = PhoneStorageSummary(eintraege: [])
             return
         }
         berechnungsLauf &+= 1
@@ -345,5 +484,6 @@ struct PhoneSettingsView: View {
         // Überholt? Dann gehört das Ergebnis zu einem Stand, den es nicht mehr gibt.
         guard meinLauf == berechnungsLauf else { return }
         quellen = ergebnis
+        zusammenfassung = PhoneStorageSummary(eintraege: ergebnis.map(\.eintrag))
     }
 }

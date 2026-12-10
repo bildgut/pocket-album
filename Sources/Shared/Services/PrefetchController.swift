@@ -7,7 +7,13 @@ import SwiftUI
 @Observable
 @MainActor
 final class PrefetchController {
-    private var prefetcher: ImagePrefetcher?
+    /// Disk-only Prefetcher für Sammelabrufe (z. B. Panoramen beim Start) — vermeidet
+    /// unnötiges Vordekodieren hunderter nicht sichtbarer Kacheln.
+    private let diskPrefetcher: ImagePrefetcher
+    /// Disk-only Prefetcher für `NSCollectionViewPrefetching` direkt vor dem Viewport —
+    /// hält Platte/Netz warm, ohne Hintergrundkerne oder WindowServer durch vorauseilendes
+    /// Bitmap-Dekodieren in den RAM-Cache während des Scrollens auszubremsen.
+    private let scrollPrefetcher: ImagePrefetcher
     private let pipeline: ImagePipeline
     private let apiClient: ImmichAPIClient
     private var visibleAssetIds = Set<String>()
@@ -18,13 +24,8 @@ final class PrefetchController {
     init(pipeline: ImagePipeline, apiClient: ImmichAPIClient) {
         self.pipeline = pipeline
         self.apiClient = apiClient
-        // Nur auf die Platte, nicht in den Speicher-Cache: Seit Raster-Thumbnails
-        // beim Laden fertig dekodiert werden (`ThumbnailVorDekodierer`), packte das
-        // Vorladen aller Panoramen (~714) bei jedem Start und jedem Sync mit
-        // Änderungen jedes einzelne aus — 1,5 s CPU, gemessen am 21.09.2026 (danach
-        // 0–49 ms). Von der Platte dekodiert die Pipeline erst, was eine Kachel
-        // anzeigt, und dann ebenfalls im Hintergrund.
-        self.prefetcher = ImagePrefetcher(pipeline: pipeline, destination: .diskCache, maxConcurrentRequestCount: 8)
+        self.diskPrefetcher = ImagePrefetcher(pipeline: pipeline, destination: .diskCache, maxConcurrentRequestCount: 8)
+        self.scrollPrefetcher = ImagePrefetcher(pipeline: pipeline, destination: .diskCache, maxConcurrentRequestCount: 4)
     }
 
     /// Called when a thumbnail cell appears in the viewport.
@@ -52,7 +53,7 @@ final class PrefetchController {
             req.priority = .low  // Visible cells use default .normal and win
             return req
         }
-        prefetcher?.startPrefetching(with: requests)
+        scrollPrefetcher.startPrefetching(with: requests)
     }
 
     /// Prefetch specific asset IDs requested by `NSCollectionViewPrefetching`.
@@ -63,19 +64,19 @@ final class PrefetchController {
             req.priority = .low  // Visible cells use default .normal and win
             return req
         }
-        prefetcher?.startPrefetching(with: requests)
+        scrollPrefetcher.startPrefetching(with: requests)
     }
 
     /// Cancel prefetching for assets that are no longer near the viewport
     func cancelPrefetch(assetIds: [String]) {
         guard !assetIds.isEmpty else { return }
         let urls = assetIds.map { apiClient.thumbnailURL(assetId: $0) }
-        prefetcher?.stopPrefetching(with: urls)
+        scrollPrefetcher.stopPrefetching(with: urls)
     }
 
-    /// Stop all prefetching
+    /// Stop all scroll prefetching
     func stopAll() {
-        prefetcher?.stopPrefetching()
+        scrollPrefetcher.stopPrefetching()
     }
 
     // MARK: - Bulk Prefetch
@@ -90,7 +91,7 @@ final class PrefetchController {
             req.priority = .veryLow
             return req
         }
-        prefetcher?.startPrefetching(with: requests)
+        diskPrefetcher.startPrefetching(with: requests)
     }
 }
 

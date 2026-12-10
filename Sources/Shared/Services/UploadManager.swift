@@ -148,14 +148,27 @@ final class UploadManager {
     /// Injizierbar für Tests (1.0 = jeder Upload wird geprüft).
     private let checksumSampleRate: Double
 
+    /// Eigene URLSession auf Basis von `apiClient.sessionConfiguration` (mit `SichereWeiterleitung.shared`).
+    private let uploadSession: URLSession
+    /// Injizierbare Retry-Verzögerung (für schnelle Tests ohne 5–15 s Wartezeit).
+    private let retryDelayProvider: @Sendable (Int) -> TimeInterval
+
     init(
         apiClient: ImmichAPIClient,
         checksumSampleRate: Double = UploadManager.checksumSampleRate,
-        defaults: UserDefaults = AppEnvironment.defaults
+        defaults: UserDefaults = AppEnvironment.defaults,
+        retryDelayProvider: @escaping @Sendable (Int) -> TimeInterval = RetryPolicy.delay(for:)
     ) {
         self.apiClient = apiClient
         self.checksumSampleRate = checksumSampleRate
         self.defaults = defaults
+        self.retryDelayProvider = retryDelayProvider
+        let uploadConfig = (apiClient.sessionConfiguration.copy() as? URLSessionConfiguration) ?? .default
+        self.uploadSession = URLSession.mitSichererWeiterleitung(uploadConfig)
+    }
+
+    deinit {
+        uploadSession.finishTasksAndInvalidate()
     }
 
     // MARK: - Restore on launch
@@ -294,6 +307,15 @@ final class UploadManager {
     }
 
     func clearAll() {
+        for task in uploadTasks.values {
+            task.cancel()
+        }
+        uploadTasks.removeAll()
+        let pendingHandlers = completionHandlers
+        completionHandlers.removeAll()
+        for handler in pendingHandlers.values {
+            handler(.failure(CancellationError()))
+        }
         removePersistedItems(items)
         items.removeAll()
         sessions.removeAll()
@@ -332,18 +354,31 @@ final class UploadManager {
     /// wirft dann `.cancelled`), noch wartende fallen aus der Warteschlange. Beide
     /// melden sich mit `CancellationError` zurück, ohne als Fehlschlag zu zählen.
     func cancelApplePhotoUploads() {
+        var toRemoveIds: Set<UUID> = []
         for item in items where item.sourceLocalIdentifier != nil && !Self.isFinished(item) {
-            if let task = uploadTasks[item.id] {
+            if let task = uploadTasks.removeValue(forKey: item.id) {
                 task.cancel()
+                if case .retrying = item.state {
+                    toRemoveIds.insert(item.id)
+                    completionHandlers.removeValue(forKey: item.id)?(.failure(CancellationError()))
+                }
             } else {
-                items.removeAll { $0.id == item.id }
+                toRemoveIds.insert(item.id)
                 completionHandlers.removeValue(forKey: item.id)?(.failure(CancellationError()))
             }
+        }
+        if !toRemoveIds.isEmpty {
+            items.removeAll { toRemoveIds.contains($0.id) }
         }
     }
 
     private func upload(_ item: UploadItem) async {
-        defer { uploadTasks.removeValue(forKey: item.id) }
+        var scheduledRetry = false
+        defer {
+            if !scheduledRetry {
+                uploadTasks.removeValue(forKey: item.id)
+            }
+        }
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
         // `processQueue` hat das Item bereits belegt; die Zuweisung hält `upload`
         // für sich genommen vollständig und ist ein reiner Selbstläufer.
@@ -533,7 +568,7 @@ final class UploadManager {
                 && currentRetry < RetryPolicy.maxAttempts
 
             if canRetry {
-                let delay = RetryPolicy.delay(for: currentRetry)
+                let delay = retryDelayProvider(currentRetry)
                 let attempt = currentRetry + 1
                 AppLogger.upload.warning("Upload '\(item.fileName)' failed (attempt \(attempt)/\(RetryPolicy.maxAttempts)): \(error.localizedDescription) — retrying in \(Int(delay))s")
 
@@ -543,8 +578,16 @@ final class UploadManager {
                     updatePersistedRetryCount(for: items[idx])
                 }
                 let itemId = item.id
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(delay))
+                scheduledRetry = true
+                uploadTasks[itemId] = Task { @MainActor [weak self] in
+                    do {
+                        try await Task.sleep(for: .seconds(delay))
+                    } catch {
+                        self?.uploadTasks.removeValue(forKey: itemId)
+                        return
+                    }
+                    guard let self, !Task.isCancelled else { return }
+                    self.uploadTasks.removeValue(forKey: itemId)
                     if let idx = self.items.firstIndex(where: { $0.id == itemId }),
                        case .retrying = self.items[idx].state {
                         self.items[idx].state = .pending
@@ -691,73 +734,160 @@ final class UploadManager {
 
     // MARK: - Upload Logic
 
+    enum UploadMultipartError: LocalizedError, Sendable {
+        case cannotOpenOutputStream
+        case cannotOpenInputStream
+        case streamOpenFailed(String)
+        case readFailed
+        case writeFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .cannotOpenOutputStream:
+                return "Temporäre Upload-Datei konnte nicht zum Schreiben geöffnet werden."
+            case .cannotOpenInputStream:
+                return "Quelldatei konnte nicht zum Lesen geöffnet werden."
+            case .streamOpenFailed(let detail):
+                return "Stream-Fehler beim Erstellen des Uploads: \(detail)"
+            case .readFailed:
+                return "Lesefehler beim Streamen der Quelldatei."
+            case .writeFailed:
+                return "Schreibfehler beim Erstellen der temporären Upload-Datei."
+            }
+        }
+    }
+
+    /// Erstellt die temporäre Multipart-Datei vollständig außerhalb des `@MainActor`,
+    /// ohne Force-Unwraps und mit lückenloser Schreib-/Lese-Fehlerprüfung.
+    nonisolated static func buildMultipartFile(
+        fileURL: URL,
+        fileName: String,
+        mimeType: String,
+        boundary: String,
+        createdAt: Date,
+        modifiedAt: Date,
+        livePhotoVideoId: String?
+    ) throws -> URL {
+        let formatter = ISO8601DateFormatter()
+        let tempURL = FileManager.default.temporaryDirectory
+            .appending(path: "upload-\(UUID().uuidString).multipart")
+
+        do {
+            guard let outputStream = OutputStream(url: tempURL, append: false) else {
+                throw UploadMultipartError.cannotOpenOutputStream
+            }
+            outputStream.open()
+            defer { outputStream.close() }
+
+            if outputStream.streamStatus == .error || outputStream.streamError != nil {
+                throw outputStream.streamError ?? UploadMultipartError.streamOpenFailed("OutputStream")
+            }
+
+            func writeAll(_ buffer: UnsafePointer<UInt8>, count: Int) throws {
+                var writtenTotal = 0
+                while writtenTotal < count {
+                    let written = outputStream.write(
+                        buffer.advanced(by: writtenTotal),
+                        maxLength: count - writtenTotal
+                    )
+                    if written <= 0 {
+                        throw outputStream.streamError ?? UploadMultipartError.writeFailed
+                    }
+                    writtenTotal += written
+                }
+            }
+
+            func writeString(_ s: String) throws {
+                let data = Data(s.utf8)
+                guard !data.isEmpty else { return }
+                try data.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                    try writeAll(base, count: data.count)
+                }
+            }
+
+            try writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"deviceAssetId\"\r\n\r\n\(fileName)\r\n")
+            try writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"deviceId\"\r\n\r\nImmichMac\r\n")
+            try writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"fileCreatedAt\"\r\n\r\n\(formatter.string(from: createdAt))\r\n")
+            try writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"fileModifiedAt\"\r\n\r\n\(formatter.string(from: modifiedAt))\r\n")
+
+            if let liveVideoId = livePhotoVideoId {
+                try writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"livePhotoVideoId\"\r\n\r\n\(liveVideoId)\r\n")
+            }
+
+            try writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"assetData\"; filename=\"\(fileName)\"\r\nContent-Type: \(mimeType)\r\n\r\n")
+
+            guard let inputStream = InputStream(url: fileURL) else {
+                throw UploadMultipartError.cannotOpenInputStream
+            }
+            inputStream.open()
+            defer { inputStream.close() }
+
+            if inputStream.streamStatus == .error || inputStream.streamError != nil {
+                throw inputStream.streamError ?? UploadMultipartError.streamOpenFailed("InputStream")
+            }
+
+            let bufferSize = 256 * 1024
+            var buffer = [UInt8](repeating: 0, count: bufferSize)
+            while inputStream.hasBytesAvailable {
+                try Task.checkCancellation()
+                let read = inputStream.read(&buffer, maxLength: bufferSize)
+                if read < 0 {
+                    throw inputStream.streamError ?? UploadMultipartError.readFailed
+                }
+                if read == 0 {
+                    break
+                }
+                try buffer.withUnsafeBufferPointer { ptr in
+                    guard let base = ptr.baseAddress else { return }
+                    try writeAll(base, count: read)
+                }
+            }
+
+            try writeString("\r\n--\(boundary)--\r\n")
+            if outputStream.streamStatus == .error || outputStream.streamError != nil {
+                throw outputStream.streamError ?? UploadMultipartError.writeFailed
+            }
+            return tempURL
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL)
+            throw error
+        }
+    }
+
     private func performUpload(_ item: UploadItem) async throws -> UploadResult {
         let url = apiClient.baseURL.appending(path: "api/assets")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue(apiClient.apiKey, forHTTPHeaderField: "x-api-key")
+        apiClient.applyAuthHeaders(to: &request)
 
         let boundary = UUID().uuidString
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
         let mimeType = mimeTypeFor(item.fileURL)
+        let fileURL = item.fileURL
+        let fileName = item.fileName
+        let livePhotoVideoId = item.livePhotoVideoId
+        let exactCreationDate = await EXIFExtractor.extractCreationDate(from: fileURL)
 
-        // EXIF Extraction ensures files are sorted deeply into the right timeline spot instead of "now"
-        let formatter = ISO8601DateFormatter()
-        let fileAttrs = try? FileManager.default.attributesOfItem(atPath: item.fileURL.path)
-        let exactCreationDate = await EXIFExtractor.extractCreationDate(from: item.fileURL)
-        let createdAt = exactCreationDate ?? fileAttrs?[.creationDate] as? Date ?? Date()
-        let modifiedAt = fileAttrs?[.modificationDate] as? Date ?? Date()
+        let tempURL = try await Task.detached(priority: .utility) {
+            let fileAttrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+            let createdAt = exactCreationDate ?? fileAttrs?[.creationDate] as? Date ?? Date()
+            let modifiedAt = fileAttrs?[.modificationDate] as? Date ?? Date()
+            return try Self.buildMultipartFile(
+                fileURL: fileURL,
+                fileName: fileName,
+                mimeType: mimeType,
+                boundary: boundary,
+                createdAt: createdAt,
+                modifiedAt: modifiedAt,
+                livePhotoVideoId: livePhotoVideoId
+            )
+        }.value
+        defer { try? FileManager.default.removeItem(at: tempURL) }
 
-        // Write multipart body to a temp file (avoids loading entire video into memory)
-        let tempURL = FileManager.default.temporaryDirectory
-            .appending(path: "upload-\(UUID().uuidString).multipart")
-
-        let outputStream = OutputStream(url: tempURL, append: false)!
-        outputStream.open()
-        defer {
-            outputStream.close()
-            try? FileManager.default.removeItem(at: tempURL)
-        }
-
-        func writeString(_ s: String) {
-            let data = s.data(using: .utf8)!
-            _ = data.withUnsafeBytes { outputStream.write($0.baseAddress!.assumingMemoryBound(to: UInt8.self), maxLength: data.count) }
-        }
-
-        // Multipart fields
-        writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"deviceAssetId\"\r\n\r\n\(item.fileName)\r\n")
-        writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"deviceId\"\r\n\r\nImmichMac\r\n")
-        writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"fileCreatedAt\"\r\n\r\n\(formatter.string(from: createdAt))\r\n")
-        writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"fileModifiedAt\"\r\n\r\n\(formatter.string(from: modifiedAt))\r\n")
-
-        // Live Photo pairing: link this image to its video counterpart in Immich
-        if let liveVideoId = item.livePhotoVideoId {
-            writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"livePhotoVideoId\"\r\n\r\n\(liveVideoId)\r\n")
-        }
-
-        // File data header
-        writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"assetData\"; filename=\"\(item.fileName)\"\r\nContent-Type: \(mimeType)\r\n\r\n")
-
-        // Stream file data in 256KB chunks (never loads entire file into memory)
-        let inputStream = InputStream(url: item.fileURL)!
-        inputStream.open()
-        defer { inputStream.close() }
-
-        let bufferSize = 256 * 1024
-        var buffer = [UInt8](repeating: 0, count: bufferSize)
-        while inputStream.hasBytesAvailable {
-            let read = inputStream.read(&buffer, maxLength: bufferSize)
-            guard read > 0 else { break }
-            outputStream.write(buffer, maxLength: read)
-        }
-
-        // Close boundary
-        writeString("\r\n--\(boundary)--\r\n")
-        outputStream.close()
-
-        // Upload from temp file (streamed, no memory spike)
-        let (data, response) = try await URLSession.shared.upload(for: request, fromFile: tempURL, delegate: SichereWeiterleitung.shared)
+        // Upload from temp file (streamed via apiClient.sessionConfiguration + SichereWeiterleitung)
+        let (data, response) = try await uploadSession.upload(for: request, fromFile: tempURL)
         guard let http = response as? HTTPURLResponse, (200...201).contains(http.statusCode) else {
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
             throw APIError.httpError(statusCode)

@@ -90,22 +90,68 @@ actor RawDevelopEngine {
 
     // MARK: - Preview
 
+    private struct Stage1Key: Equatable {
+        let temperature: Double?
+        let tint: Double?
+        let exposure: Double
+        let luminanceNR: Double?
+        let colorNR: Double?
+        let sharpness: Double?
+        let lensCorrection: Bool
+        let maxPixel: CGFloat
+
+        init(params: RawDevelopParams, maxPixel: CGFloat) {
+            self.temperature = params.temperature
+            self.tint = params.tint
+            self.exposure = params.exposure
+            self.luminanceNR = params.luminanceNR
+            self.colorNR = params.colorNR
+            self.sharpness = params.sharpness
+            self.lensCorrection = params.lensCorrection
+            self.maxPixel = maxPixel
+        }
+    }
+
+    private var cachedStage1: (key: Stage1Key, image: CIImage, renderScale: CGFloat)?
+
     /// Schnelles Vorschau-Rendering (Draft-Modus, verkleinert). `maxPixel` begrenzt die lange
     /// Kante; `filter.scaleFactor` wird daraus relativ zur nativen Größe berechnet.
+    /// Stufe 1 (CIRAWFilter-Demosaicing) wird als Half-Float-Zwischenbild gecacht, damit
+    /// reine Stufe-2-Regler ohne erneutes Demosaicing laufen.
     func renderPreview(params: RawDevelopParams, maxPixel: CGFloat) -> CGImage? {
-        applyStage1Resetting(params: params)
+        let key = Stage1Key(params: params, maxPixel: maxPixel)
+        let stage1Image: CIImage
+        let renderScale: CGFloat
 
-        filter.isDraftModeEnabled = true
-        let longestEdge = max(filter.nativeSize.width, filter.nativeSize.height)
-        if longestEdge > 0 {
-            filter.scaleFactor = Float(min(1, maxPixel / longestEdge))
+        if let cached = cachedStage1, cached.key == key {
+            stage1Image = cached.image
+            renderScale = cached.renderScale
         } else {
-            filter.scaleFactor = 1
+            applyStage1Resetting(params: params)
+
+            filter.isDraftModeEnabled = true
+            let longestEdge = max(filter.nativeSize.width, filter.nativeSize.height)
+            let scale = longestEdge > 0 ? min(1, maxPixel / longestEdge) : 1
+            filter.scaleFactor = Float(scale)
+
+            guard let rawOutput = filter.outputImage else { return nil }
+            let space = Self.ciContext.workingColorSpace
+                ?? rawOutput.colorSpace
+                ?? CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+                ?? CGColorSpaceCreateDeviceRGB()
+            if let stage1CG = Self.ciContext.createCGImage(
+                rawOutput, from: rawOutput.extent, format: .RGBAh, colorSpace: space
+            ) {
+                let cachedImg = CIImage(cgImage: stage1CG)
+                cachedStage1 = (key, cachedImg, scale)
+                stage1Image = cachedImg
+            } else {
+                stage1Image = rawOutput
+            }
+            renderScale = scale
         }
 
-        guard let rawOutput = filter.outputImage else { return nil }
-        let renderScale = longestEdge > 0 ? min(1, maxPixel / longestEdge) : 1
-        let toned = Self.applyToneStage(rawOutput, params: params, scale: renderScale)
+        let toned = Self.applyToneStage(stage1Image, params: params, scale: renderScale)
         return Self.ciContext.createCGImage(toned, from: toned.extent)
     }
 
@@ -366,15 +412,17 @@ actor RawDevelopEngine {
     private final class HSLCubeCache: @unchecked Sendable {
         private let lock = NSLock()
         private var mixer: HSLMixerParams?
+        private var dimension: Int = 0
         private var okLab: Bool = false
         private var data: Data?
 
         func cubeData(for mixer: HSLMixerParams, dimension: Int, okLab: Bool) -> Data {
             lock.lock()
             defer { lock.unlock() }
-            if let data, self.mixer == mixer, self.okLab == okLab { return data }
+            if let data, self.dimension == dimension, self.mixer == mixer, self.okLab == okLab { return data }
             let fresh = HSLColorCube.makeCubeData(mixer: mixer, dimension: dimension, okLab: okLab)
             self.mixer = mixer
+            self.dimension = dimension
             self.okLab = okLab
             self.data = fresh
             return fresh
@@ -385,11 +433,11 @@ actor RawDevelopEngine {
     private static let hslCubeDimension = 64
 
     /// Wendet einen 8-Band-Farbmischer über die gecachte Display-P3-3D-LUT auf ein `CIImage` an.
-    static func applyHSL(_ img: CIImage, mixer: HSLMixerParams, okLab: Bool = true) -> CIImage {
+    static func applyHSL(_ img: CIImage, mixer: HSLMixerParams, okLab: Bool = true, dimension: Int = hslCubeDimension) -> CIImage {
         let f = CIFilter.colorCubeWithColorSpace()
         f.inputImage = img
-        f.cubeDimension = Float(hslCubeDimension)
-        f.cubeData = hslCubeCache.cubeData(for: mixer, dimension: hslCubeDimension, okLab: okLab)
+        f.cubeDimension = Float(dimension)
+        f.cubeData = hslCubeCache.cubeData(for: mixer, dimension: dimension, okLab: okLab)
         f.colorSpace = CGColorSpace(name: CGColorSpace.displayP3)
         return f.outputImage ?? img
     }
@@ -405,8 +453,15 @@ actor RawDevelopEngine {
     static func applyToneStage(_ image: CIImage, params: RawDevelopParams, scale: CGFloat) -> CIImage {
         var img = image
 
+        // Optische Pre-Clamp-Effekte (Halation / Black-Pro-Mist) vor Tonwert-/Color-Cube-Clamping,
+        // damit Extended-Range-Spitzlichter (> 1.0) aus dem RAW-Dekoder einfließen.
+        if !params.opticalEffects.isIdentity {
+            img = OpticalEffectsRenderer.applyPreClamp(to: img, params: params.opticalEffects, scale: scale)
+        }
+
         // Dunst entfernen ist eine dokumentierte Näherung (nicht Adobes Modell):
         // Schwarzpunkt-Offset in der Tonkurve plus Kontrast- und Dynamik-Anteil.
+        let cubeDim = scale < 1 ? 32 : hslCubeDimension
         let dehazeN = params.dehaze / 100
         let effContrast = params.contrast + 0.15 * dehazeN
         let effVibrance = params.vibrance + 0.15 * dehazeN
@@ -457,7 +512,7 @@ actor RawDevelopEngine {
 
             // ── Farbmischer (OkLab/OkLCh nach der Ton-Kette: LUT clampt auf 0…1) ──
             if !params.hsl.isIdentity {
-                img = applyHSL(img, mixer: params.hsl, okLab: true)
+                img = applyHSL(img, mixer: params.hsl, okLab: true, dimension: cubeDim)
             }
 
             // ── Farbtonung / Color Grading ──
@@ -522,7 +577,7 @@ actor RawDevelopEngine {
             // ── Farbmischer (nach der Ton-Kette: die LUT clampt auf 0…1, Extended-Range-
             // Lichter sollen vorher abgewickelt sein) ──
             if !params.hsl.isIdentity {
-                img = applyHSL(img, mixer: params.hsl, okLab: false)
+                img = applyHSL(img, mixer: params.hsl, okLab: false, dimension: cubeDim)
             }
 
             if !params.splitToning.isIdentity {
@@ -540,11 +595,11 @@ actor RawDevelopEngine {
             // Korrektur nicht allein auslösen (Pipeline-Test „unbekannte Look-ID").
             img = FilmLookRenderer.apply(
                 img, look: RawLookBasis.korrektur, staerke: params.lookStaerke,
-                scale: scale, cubeDimension: hslCubeDimension
+                scale: scale, cubeDimension: cubeDim
             )
             img = FilmLookRenderer.apply(
                 img, look: look, staerke: params.lookStaerke,
-                scale: scale, cubeDimension: hslCubeDimension
+                scale: scale, cubeDimension: cubeDim
             )
         }
 
@@ -572,6 +627,10 @@ actor RawDevelopEngine {
 
         if params.grain > 0, longEdge > 0 {
             img = applyGrain(img, amount: params.grain / 100, scale: scale)
+        }
+
+        if !params.opticalEffects.isIdentity, longEdge > 0 {
+            img = OpticalEffectsRenderer.applyPostLook(to: img, params: params.opticalEffects, scale: scale)
         }
 
         return img

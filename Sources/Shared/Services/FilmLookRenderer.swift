@@ -230,7 +230,7 @@ enum FilmLookRenderer {
             let dimension: Int
         }
 
-        private static let maxBytes = 24 * 1024 * 1024
+        private static let maxBytes = 48 * 1024 * 1024
         private let lock = NSLock()
         private var entries: [Key: Data] = [:]
         private var bytes = 0

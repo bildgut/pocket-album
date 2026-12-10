@@ -86,6 +86,71 @@ final class ImmichImageCacheKeyDelegate: ImagePipelineDelegate, @unchecked Senda
     }
 }
 
+extension ServerTrust.Refused: Identifiable {
+    var id: String { "\(server.absoluteString)#\(sha256)" }
+}
+
+/// Verbindet Nukes `DataLoader` (der Auth-Challenges ausschließlich per Completion-Handler
+/// weiterreicht) mit `SichereWeiterleitung` und `ServerTrust`.
+private final class PipelineSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = PipelineSessionDelegate()
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        SichereWeiterleitung.shared.urlSession(
+            session,
+            task: task,
+            willPerformHTTPRedirection: response,
+            newRequest: request,
+            completionHandler: completionHandler
+        )
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        let (disposition, credential) = ServerTrust.answer(challenge)
+        completionHandler(disposition, credential)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        let (disposition, credential) = ServerTrust.answer(challenge)
+        completionHandler(disposition, credential)
+    }
+}
+
+private final class RefusalCaptureBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var refusal: ServerTrust.Refused?
+
+    func recordIfNeeded(_ error: Error) {
+        guard let candidate = ServerTrust.refused(in: error) else { return }
+        lock.lock()
+        if refusal == nil {
+            refusal = candidate
+        }
+        lock.unlock()
+    }
+
+    func value() -> ServerTrust.Refused? {
+        lock.lock()
+        defer { lock.unlock() }
+        return refusal
+    }
+}
+
 @Observable
 @MainActor
 final class ConnectionManager {
@@ -98,8 +163,10 @@ final class ConnectionManager {
     private var routeProbeTask: Task<Void, Never>?
     /// Session-Flag: gesperrter Ordner ist entsperrt (nur für App-Laufzeit, kein Persist)
     var isLockedFolderUnlocked: Bool = false
-    /// Session token for Sync Stream API (obtained via email/password login)
+    /// Session token for Sync Stream API or OAuth Bearer auth
     var sessionToken: String?
+    /// Vom System abgelehntes Server-Zertifikat für die explizite Nutzerbestätigung in der UI.
+    var pendingCertificateRefusal: ServerTrust.Refused?
     /// Was der API-Key darf (siehe ``KeyRechte``). Beim Verbinden vom Server
     /// gemeldet, ergänzt um gelernte 403 (``merkeAbgelehnt(_:)``).
     private(set) var keyRechte = KeyRechte()
@@ -169,16 +236,7 @@ final class ConnectionManager {
     }
 
     nonisolated static func normalizeServerURL(_ raw: String) -> URL? {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") {
-            s = "http://\(s)"
-        }
-        while s.hasSuffix("/") && s.count > 8 {
-            s.removeLast()
-        }
-        guard let url = URL(string: s), let host = url.host, !host.isEmpty else { return nil }
-        return url
+        ServerURLNormalizer.normalizeServerURL(raw)
     }
 
     /// Ermittelt parallel die schnellste erreichbare Route:
@@ -249,19 +307,225 @@ final class ConnectionManager {
         // (applicationDidFinishLaunching fires after the first SwiftUI render pass,
         //  so relying on it alone causes a race where isConfigured reads an empty dict.)
         KeychainStore.loadAll()
-        isConfigured = KeychainStore.read(key: "serverURL") != nil
-            && KeychainStore.read(key: "apiKey") != nil
+        ServerTrust.loadFromStore()
+        sessionToken = KeychainStore.read(key: "sessionToken")
         cacheKeyDelegate.updateEndpoints(
             primary: Self.normalizeServerURL(KeychainStore.read(key: "serverURL") ?? ""),
             external: Self.normalizeServerURL(KeychainStore.read(key: "externalServerURL") ?? "")
         )
+        refreshConfiguredState()
     }
 
     /// Re-evaluate isConfigured from the current credential store.
     /// Call after any save/delete operation to keep the observable state in sync.
     func refreshConfiguredState() {
-        isConfigured = KeychainStore.read(key: "serverURL") != nil
-            && KeychainStore.read(key: "apiKey") != nil
+        let hasServer = !(KeychainStore.read(key: "serverURL")?
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasApiKey = !(KeychainStore.read(key: "apiKey")?
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasSessionToken = !(KeychainStore.read(key: "sessionToken")?
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        isConfigured = hasServer && (hasApiKey || hasSessionToken)
+    }
+
+    /// Vertraut dem zuletzt abgelehnten Server-Zertifikat dauerhaft (SHA-256-Pinning)
+    /// und leert die anstehende Rückfrage.
+    func trustRefusedCertificate() {
+        guard let refused = pendingCertificateRefusal else { return }
+        ServerTrust.trust(refused.sha256, for: refused.server)
+        ServerTrust.saveToStore()
+        pendingCertificateRefusal = nil
+    }
+
+    /// Entfernt einen gespeicherten Zertifikat-Pin für den angegebenen Origin (`host:port` oder URL)
+    /// und schreibt die bereinigte Pin-Liste zurück in den Keychain.
+    func forgetTrustedCertificate(for origin: String) {
+        let trimmed = origin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        var candidateOrigins = Set<String>([trimmed.lowercased()])
+        if let url = Self.urlForOrigin(trimmed),
+           let resolvedOrigin = ServerTrust.origin(url) {
+            candidateOrigins.insert(resolvedOrigin)
+            ServerTrust.trust(nil, for: url)
+        }
+        if !trimmed.contains("://"),
+           !trimmed.contains(":"),
+           let httpURL = URL(string: "http://\(trimmed)") {
+            if let httpOrigin = ServerTrust.origin(httpURL) {
+                candidateOrigins.insert(httpOrigin)
+            }
+            ServerTrust.trust(nil, for: httpURL)
+        }
+        for existingKey in ServerTrust.allTrusted().keys where candidateOrigins.contains(existingKey.lowercased()) {
+            if let existingURL = Self.urlForOrigin(existingKey) {
+                ServerTrust.trust(nil, for: existingURL)
+            }
+        }
+        ServerTrust.saveToStore()
+
+        if let pending = pendingCertificateRefusal,
+           let pendingOrigin = ServerTrust.origin(pending.server),
+           candidateOrigins.contains(pendingOrigin.lowercased()) {
+            pendingCertificateRefusal = nil
+        }
+    }
+
+    private nonisolated static func urlForOrigin(_ raw: String) -> URL? {
+        if raw.lowercased().hasPrefix("http://") || raw.lowercased().hasPrefix("https://") {
+            return URL(string: raw)
+        }
+        if raw.hasPrefix("[") {
+            return URL(string: "https://\(raw)")
+        }
+        let colonCount = raw.reduce(into: 0) { if $1 == ":" { $0 += 1 } }
+        if colonCount > 1, let lastColon = raw.lastIndex(of: ":") {
+            let host = raw[..<lastColon]
+            let port = raw[raw.index(after: lastColon)...]
+            if !host.hasSuffix(":"), let portNumber = Int(port), (1...65535).contains(portNumber),
+               let url = URL(string: "https://[\(host)]:\(port)") {
+                return url
+            }
+            return URL(string: "https://[\(raw)]")
+        }
+        return URL(string: "https://\(raw)")
+    }
+
+    private func captureCertificateRefusal(from error: Error) {
+        if let refused = ServerTrust.refused(in: error) {
+            pendingCertificateRefusal = refused
+        }
+    }
+
+    private func resolveServerEndpoints(
+        serverURL: String,
+        externalServerURL: String?
+    ) -> (urlString: String, primaryURL: URL, externalURL: URL?)? {
+        var urlString = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !urlString.isEmpty else { return nil }
+        if !urlString.lowercased().hasPrefix("http://") && !urlString.lowercased().hasPrefix("https://") {
+            urlString = "http://\(urlString)"
+        }
+        while urlString.hasSuffix("/") && urlString.count > 8 {
+            urlString.removeLast()
+        }
+        guard let primaryURL = URL(string: urlString),
+              let host = primaryURL.host,
+              !host.isEmpty else {
+            return nil
+        }
+
+        let rawExternal = externalServerURL ?? KeychainStore.read(key: "externalServerURL")
+        let normalizedExternal: URL? = {
+            guard let rawExternal,
+                  !rawExternal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let candidate = Self.normalizeServerURL(rawExternal),
+                  candidate != primaryURL else { return nil }
+            return candidate
+        }()
+        return (urlString, primaryURL, normalizedExternal)
+    }
+
+    private func resolveReachableRoute(
+        primaryURL: URL,
+        externalURL: URL?,
+        urlStringForError: String,
+        apiKey: String,
+        sessionToken: String?,
+        isAutoReconnect: Bool
+    ) async throws -> (activeURL: URL, chosenRoute: ServerRouteKind, pruefer: ImmichAPIClient)? {
+        let sessionCfg = sitzungsKonfiguration
+        if let extURL = externalURL {
+            let refusalBox = RefusalCaptureBox()
+            let winner = await Self.chooseBestRoute(
+                primaryURL: primaryURL,
+                externalURL: extURL
+            ) { candidateURL, routeKind in
+                let timeout: TimeInterval = (routeKind == .primary) ? 1.8 : ImmichAPIClient.kurzeFrist
+                let probe = ImmichAPIClient(
+                    baseURL: candidateURL,
+                    canonicalBaseURL: primaryURL,
+                    apiKey: apiKey,
+                    sessionToken: sessionToken,
+                    sessionConfiguration: sessionCfg,
+                    anfrageFrist: timeout
+                )
+                do {
+                    return try await probe.ping()
+                } catch {
+                    refusalBox.recordIfNeeded(error)
+                    return false
+                }
+            }
+
+            if let winner {
+                let pruefer = ImmichAPIClient(
+                    baseURL: winner.url,
+                    canonicalBaseURL: primaryURL,
+                    apiKey: apiKey,
+                    sessionToken: sessionToken,
+                    sessionConfiguration: sessionCfg,
+                    anfrageFrist: ImmichAPIClient.kurzeFrist
+                )
+                AppLogger.connection.info("Dual-URL: Route \(winner.route.kurzName) gewählt (\(winner.url.absoluteString))")
+                return (winner.url, winner.route, pruefer)
+            } else if isAutoReconnect {
+                if let refused = refusalBox.value() {
+                    pendingCertificateRefusal = refused
+                }
+                bleibOfflineOderGehOffline()
+                return nil
+            } else {
+                let diagClient = ImmichAPIClient(
+                    baseURL: primaryURL,
+                    canonicalBaseURL: primaryURL,
+                    apiKey: apiKey,
+                    sessionToken: sessionToken,
+                    sessionConfiguration: sessionCfg,
+                    anfrageFrist: 2.5
+                )
+                do {
+                    let pong = try await diagClient.ping()
+                    if !pong {
+                        if let refused = refusalBox.value() {
+                            throw refused
+                        }
+                        state = .error("Weder Lokal (\(primaryURL.host ?? urlStringForError)) noch Externe URL antwortet")
+                        return nil
+                    }
+                    return (primaryURL, .primary, diagClient)
+                } catch is DecodingError {
+                    throw APIError.keinImmich
+                } catch {
+                    if ServerTrust.refused(in: error) == nil, let refused = refusalBox.value() {
+                        throw refused
+                    }
+                    throw error
+                }
+            }
+        } else {
+            let pruefer = ImmichAPIClient(
+                baseURL: primaryURL,
+                canonicalBaseURL: primaryURL,
+                apiKey: apiKey,
+                sessionToken: sessionToken,
+                sessionConfiguration: sessionCfg,
+                anfrageFrist: ImmichAPIClient.kurzeFrist
+            )
+            let pong: Bool
+            do {
+                pong = try await pingWithRetry(client: pruefer)
+            } catch is DecodingError {
+                throw APIError.keinImmich
+            }
+            AppLogger.connection.info("Ping result: \(pong)")
+            guard pong else {
+                if isAutoReconnect { bleibOfflineOderGehOffline() }
+                else { state = .error("Server did not respond to ping") }
+                return nil
+            }
+            return (primaryURL, .primary, pruefer)
+        }
     }
 
     var isOnlineForSync: Bool {
@@ -289,6 +553,7 @@ final class ConnectionManager {
         serverURL: String,
         externalServerURL: String? = nil,
         apiKey: String,
+        sessionToken: String? = nil,
         email: String? = nil,
         password: String? = nil,
         isAutoReconnect: Bool = false
@@ -299,6 +564,7 @@ final class ConnectionManager {
         // Wurzelansicht alle NavigationStacks und Player ab (`canBrowse` kurz falsch).
         if !isAutoReconnect {
             state = .connecting
+            pendingCertificateRefusal = nil
         } else if !state.canBrowse {
             if sofortOfflineBeimKaltstart, hasCachedData() {
                 prueftKaltstartVerbindung = true
@@ -310,129 +576,54 @@ final class ConnectionManager {
         defer { prueftKaltstartVerbindung = false }
         AppLogger.connection.debug("Connecting to: \(serverURL)")
 
-        // Normalize URL
-        var urlString = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !urlString.hasPrefix("http") {
-            urlString = "http://\(urlString)"
-        }
-        if urlString.hasSuffix("/") {
-            urlString = String(urlString.dropLast())
-        }
-
-        guard let primaryURL = URL(string: urlString) else {
-            state = .error("Invalid URL: \(urlString)")
+        guard let endpoints = resolveServerEndpoints(serverURL: serverURL, externalServerURL: externalServerURL) else {
+            state = .error("Invalid URL: \(serverURL)")
             return
         }
-
-        let rawExternal = externalServerURL ?? KeychainStore.read(key: "externalServerURL")
-        let normalizedExternal: URL? = {
-            guard let rawExternal, !rawExternal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let candidate = Self.normalizeServerURL(rawExternal),
-                  candidate != primaryURL else { return nil }
-            return candidate
-        }()
+        let urlString = endpoints.urlString
+        let primaryURL = endpoints.primaryURL
+        let normalizedExternal = endpoints.externalURL
         cacheKeyDelegate.updateEndpoints(primary: primaryURL, external: normalizedExternal)
 
         let sessionCfg = sitzungsKonfiguration
+        let savedToken = KeychainStore.read(key: "sessionToken")
+        let effectiveToken = sessionToken ?? savedToken
 
         do {
-            let activeURL: URL
-            let chosenRoute: ServerRouteKind
-            let pruefer: ImmichAPIClient
-
-            if let extURL = normalizedExternal {
-                // Dual-URL Race-Ping: schneller Timeout auf Lokal (1,8 s), reguläre Kurzfrist auf Remote (6 s)
-                let winner = await Self.chooseBestRoute(
-                    primaryURL: primaryURL,
-                    externalURL: extURL
-                ) { candidateURL, routeKind in
-                    let timeout: TimeInterval = (routeKind == .primary) ? 1.8 : ImmichAPIClient.kurzeFrist
-                    let probe = ImmichAPIClient(
-                        baseURL: candidateURL,
-                        canonicalBaseURL: primaryURL,
-                        apiKey: apiKey,
-                        sessionConfiguration: sessionCfg,
-                        anfrageFrist: timeout
-                    )
-                    return (try? await probe.ping()) == true
-                }
-
-                if let winner {
-                    activeURL = winner.url
-                    chosenRoute = winner.route
-                    pruefer = ImmichAPIClient(
-                        baseURL: activeURL,
-                        canonicalBaseURL: primaryURL,
-                        apiKey: apiKey,
-                        sessionConfiguration: sessionCfg,
-                        anfrageFrist: ImmichAPIClient.kurzeFrist
-                    )
-                    AppLogger.connection.info("Dual-URL: Route \(chosenRoute.kurzName) gewählt (\(activeURL.absoluteString))")
-                } else if isAutoReconnect {
-                    bleibOfflineOderGehOffline()
-                    return
-                } else {
-                    // Beide Routen still — einmal regulär gegen Primär-URL prüfen, um klaren Fehlertext zu liefern
-                    let diagClient = ImmichAPIClient(
-                        baseURL: primaryURL,
-                        canonicalBaseURL: primaryURL,
-                        apiKey: apiKey,
-                        sessionConfiguration: sessionCfg,
-                        anfrageFrist: 2.5
-                    )
-                    do {
-                        let pong = try await diagClient.ping()
-                        if !pong {
-                            state = .error("Weder Lokal (\(primaryURL.host ?? urlString)) noch Externe URL antwortet")
-                            return
-                        }
-                        activeURL = primaryURL
-                        chosenRoute = .primary
-                        pruefer = diagClient
-                    } catch is DecodingError {
-                        throw APIError.keinImmich
-                    }
-                }
-            } else {
-                // Klassischer Einzel-URL-Pfad
-                activeURL = primaryURL
-                chosenRoute = .primary
-                pruefer = ImmichAPIClient(
-                    baseURL: primaryURL,
-                    canonicalBaseURL: primaryURL,
-                    apiKey: apiKey,
-                    sessionConfiguration: sessionCfg,
-                    anfrageFrist: ImmichAPIClient.kurzeFrist
-                )
-                let pong: Bool
-                do {
-                    pong = try await pingWithRetry(client: pruefer)
-                } catch is DecodingError {
-                    // 200 mit HTML (Proxy-Startseite, falscher Dienst): kein Immich.
-                    throw APIError.keinImmich
-                }
-                AppLogger.connection.info("Ping result: \(pong)")
-                guard pong else {
-                    if isAutoReconnect { bleibOfflineOderGehOffline() }
-                    else { state = .error("Server did not respond to ping") }
-                    return
-                }
+            guard let resolved = try await resolveReachableRoute(
+                primaryURL: primaryURL,
+                externalURL: normalizedExternal,
+                urlStringForError: urlString,
+                apiKey: apiKey,
+                sessionToken: effectiveToken,
+                isAutoReconnect: isAutoReconnect
+            ) else {
+                return
             }
+            let activeURL = resolved.activeURL
+            let chosenRoute = resolved.chosenRoute
+            let pruefer = resolved.pruefer
 
             let client: ImmichAPIClient
-            if let existing = self.apiClient, existing.apiKey == apiKey {
+            let oldClient: ImmichAPIClient?
+            if let existing = self.apiClient,
+               existing.apiKey == apiKey,
+               existing.sessionToken == effectiveToken {
                 existing.updateBaseURL(activeURL, canonicalURL: primaryURL)
                 client = existing
+                oldClient = nil
             } else {
+                oldClient = self.apiClient
                 client = ImmichAPIClient(
                     baseURL: activeURL,
                     canonicalBaseURL: primaryURL,
                     apiKey: apiKey,
+                    sessionToken: effectiveToken,
                     sessionConfiguration: sessionCfg
                 )
             }
 
-            // Version + API-Key-Gültigkeit parallel prüfen statt nacheinander.
+            // Version + API-Key-/Session-Gültigkeit parallel prüfen statt nacheinander.
             async let versionTask = pruefer.getServerVersion()
             async let keyTask: Void = pruefer.pruefeSchluessel()
             let version: String
@@ -445,15 +636,19 @@ final class ConnectionManager {
             try await keyTask
 
             // Rechte des Keys + ggf. Session-Token-Validierung parallel ausführen.
-            let savedToken = KeychainStore.read(key: "sessionToken")
-            let shouldValidateSession = (email != nil && !(email?.isEmpty ?? true) && password != nil && !(password?.isEmpty ?? true) && savedToken != nil)
+            let shouldValidateSession = !apiKey.isEmpty
+                && email != nil && !(email?.isEmpty ?? true)
+                && password != nil && !(password?.isEmpty ?? true)
+                && savedToken != nil
 
-            async let gemeldeteRechteTask: Set<String>? = try? await client.eigeneKeyRechte()
+            async let gemeldeteRechteTask: Set<String>? = apiKey.isEmpty ? nil : (try? await client.eigeneKeyRechte())
             async let validatedSessionResult: Result<String?, Error>? = shouldValidateSession
                 ? await Result { try await ImmichAPIClient.validateSessionToken(baseURL: activeURL, sessionToken: savedToken!) }
                 : nil
 
-            var rechte = KeyRechte(abgelehnt: KeyRechteSpeicher.ladeAbgelehnt(apiKey: apiKey))
+            var rechte = apiKey.isEmpty
+                ? KeyRechte()
+                : KeyRechte(abgelehnt: KeyRechteSpeicher.ladeAbgelehnt(apiKey: apiKey))
             if let gemeldet = await gemeldeteRechteTask {
                 rechte.uebernimmMeldung(gemeldet)
                 KeyRechteSpeicher.speichereAbgelehnt(rechte.abgelehnt, apiKey: apiKey)
@@ -465,7 +660,10 @@ final class ConnectionManager {
             if let beiKontoWechsel {
                 let konto = await client.kontoKennung()
                 let defaults = AppEnvironment.defaults
-                let zugang = KontoWechsel.zugang(serverURL: urlString, apiKey: apiKey)
+                let zugang = KontoWechsel.zugang(
+                    serverURL: urlString,
+                    apiKey: apiKey.isEmpty ? (effectiveToken ?? "") : apiKey
+                )
                 if KontoWechsel.istWechsel(bisher: KontoWechsel.bisher(defaults), neu: konto,
                                            bisherZugang: KontoWechsel.bisherZugang(defaults), neuZugang: zugang) {
                     AppLogger.connection.info("Anderes Konto angemeldet — lokale Daten des vorigen werden geleert")
@@ -484,17 +682,15 @@ final class ConnectionManager {
             if let externalServerURL {
                 saveExternalServerURL(externalServerURL)
             }
-            KeychainStore.save(key: "apiKey", value: apiKey)
-            refreshConfiguredState()
+            if !apiKey.isEmpty {
+                KeychainStore.save(key: "apiKey", value: apiKey)
+            } else {
+                KeychainStore.delete(key: "apiKey")
+            }
 
             // Attempt session login for Sync Stream API (optional)
             let sessionValidation = await validatedSessionResult
             if let email, !email.isEmpty, let password, !password.isEmpty {
-                // Die Sync-Stream-Checkpoints hängen serverseitig an der Session.
-                // Ein frischer Login bei jedem Verbinden würde eine neue Session
-                // anlegen und damit bei jedem App-Start einen kompletten
-                // Stream-Replay (~155k Zeilen, ~80 s) erzwingen. Deshalb zuerst
-                // den gespeicherten Token validieren und nur bei 401 neu einloggen.
                 var reusedToken: String?
                 if let sessionValidation {
                     switch sessionValidation {
@@ -509,9 +705,6 @@ final class ConnectionManager {
                             AppLogger.connection.info("Saved session token rejected by server (401) — fresh login")
                         }
                     case .failure(let error):
-                        // Kein 401, sondern Netzwerk-/Serverfehler: Token behalten.
-                        // Falls er doch tot ist, fällt der Sync auf Polling zurück
-                        // und der nächste Connect loggt neu ein.
                         AppLogger.connection.warning("Session token validation errored (keeping saved token): \(error)")
                         reusedToken = savedToken
                     }
@@ -520,43 +713,42 @@ final class ConnectionManager {
                 if let reusedToken {
                     self.sessionToken = reusedToken
                     KeychainStore.save(key: "email", value: email)
-                    KeychainStore.save(key: "password", value: password)
                     AppLogger.connection.debug("Reusing validated session token (no fresh login)")
                 } else {
                     do {
                         let loginResponse = try await ImmichAPIClient.login(
                             baseURL: activeURL, email: email, password: password
                         )
-                        // Verwaiste Session des alten Tokens serverseitig aufräumen,
-                        // damit sich Sessions + Checkpoints nicht ansammeln.
                         if let savedToken, savedToken != loginResponse.accessToken {
                             await ImmichAPIClient.logout(baseURL: activeURL, sessionToken: savedToken)
                         }
                         self.sessionToken = loginResponse.accessToken
                         KeychainStore.save(key: "sessionToken", value: loginResponse.accessToken)
                         KeychainStore.save(key: "email", value: email)
-                        KeychainStore.save(key: "password", value: password)
                         AppLogger.connection.debug("Session token obtained for Sync Stream API")
                     } catch {
                         // Non-fatal: sync will fall back to polling
                         AppLogger.connection.warning("Session login failed (will use polling fallback): \(error)")
-                        self.sessionToken = nil
+                        self.sessionToken = apiKey.isEmpty ? effectiveToken : nil
                     }
                 }
             } else {
-                // Try restoring saved session token
-                self.sessionToken = savedToken
-                if sessionToken != nil {
+                self.sessionToken = effectiveToken
+                if self.sessionToken != nil {
                     AppLogger.connection.debug("Restored session token from saved credentials")
                 }
             }
+            refreshConfiguredState()
 
-            // Set up image pipeline with API key header (wiederverwenden, wenn bereits im
-            // optimistischen Kaltstart mit identischen Zugangsdaten aufgebaut).
+            // Set up image pipeline with API key or Bearer header
             let previousRoute = self.activeRoute
+            var oldPipeline: ImagePipeline?
             if self.imagePipeline == nil || self.apiClient !== client {
+                oldPipeline = self.imagePipeline
                 self.imagePipeline = Self.makeImagePipeline(
                     apiKey: apiKey,
+                    sessionToken: self.sessionToken,
+                    baseConfiguration: sessionCfg,
                     delegate: cacheKeyDelegate,
                     cacheSetup: { thumb in
                         self.thumbnailCache = thumb
@@ -574,24 +766,148 @@ final class ConnectionManager {
             AppLogger.connection.info("Connected to \(activeURL.absoluteString) [\(chosenRoute.kurzName)] (v\(version))")
 
             startNetworkMonitoring()
+            Self.scheduleSessionShutdown(client: oldClient, pipeline: oldPipeline)
 
         } catch let fehler as APIError where fehler.betrifftSchluessel {
-            // Auch beim automatischen Wiederverbinden kein stiller Offline-Modus: Ein
-            // widerrufener Key käme sonst nie ans Licht, und die Daten veralteten still.
             AppLogger.connection.error("API key check failed: \(fehler)")
             state = .error(fehler.errorDescription ?? "API key rejected")
         } catch {
+            captureCertificateRefusal(from: error)
             AppLogger.connection.error("Connection error: \(error)")
             if isAutoReconnect {
-                // Kaltstart ohne Netz: wenn bereits Daten lokal vorhanden → Offline-Modus
                 bleibOfflineOderGehOffline()
             } else if let apiFehler = error as? APIError, let text = apiFehler.errorDescription {
                 state = .error(text)
+            } else if let refused = ServerTrust.refused(in: error) {
+                state = .error(refused.errorDescription ?? "The server's certificate isn't trusted.")
             } else {
                 let nsErr = error as NSError
                 AppLogger.connection.error("Connection error: domain=\(nsErr.domain) code=\(nsErr.code) msg=\(nsErr.localizedDescription)")
                 state = .error("Connection failed: \(error.localizedDescription)")
             }
+        }
+    }
+
+    /// Verbindet über ein OAuth-/OIDC-Session-Token (`Authorization: Bearer`), ohne dass
+    /// zwingend ein API-Key hinterlegt ist.
+    func connectWithOAuth(
+        serverURL: String,
+        externalServerURL: String? = nil,
+        sessionToken: String
+    ) async throws {
+        let trimmedToken = sessionToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedToken.isEmpty else {
+            state = .error("OAuth session token missing")
+            throw APIError.loginFailed("OAuth session token missing")
+        }
+
+        state = .connecting
+        pendingCertificateRefusal = nil
+
+        guard let endpoints = resolveServerEndpoints(serverURL: serverURL, externalServerURL: externalServerURL) else {
+            state = .error("Invalid URL: \(serverURL)")
+            throw APIError.invalidResponse
+        }
+        cacheKeyDelegate.updateEndpoints(primary: endpoints.primaryURL, external: endpoints.externalURL)
+
+        let sessionCfg = sitzungsKonfiguration
+        do {
+            guard let resolved = try await resolveReachableRoute(
+                primaryURL: endpoints.primaryURL,
+                externalURL: endpoints.externalURL,
+                urlStringForError: endpoints.urlString,
+                apiKey: "",
+                sessionToken: trimmedToken,
+                isAutoReconnect: false
+            ) else {
+                throw APIError.invalidResponse
+            }
+
+            let activeURL = resolved.activeURL
+            let chosenRoute = resolved.chosenRoute
+            let pruefer = resolved.pruefer
+
+            async let versionTask = pruefer.getServerVersion()
+            async let authTask: Void = pruefer.pruefeSchluessel()
+            let version: String
+            do {
+                version = try await versionTask
+            } catch is DecodingError {
+                throw APIError.keinImmich
+            }
+            try await authTask
+
+            let client = ImmichAPIClient(
+                baseURL: activeURL,
+                canonicalBaseURL: endpoints.primaryURL,
+                apiKey: "",
+                sessionToken: trimmedToken,
+                sessionConfiguration: sessionCfg
+            )
+            keyRechte = KeyRechte()
+
+            if let beiKontoWechsel {
+                let konto = await client.kontoKennung()
+                let defaults = AppEnvironment.defaults
+                let zugang = KontoWechsel.zugang(serverURL: endpoints.urlString, apiKey: trimmedToken)
+                if KontoWechsel.istWechsel(
+                    bisher: KontoWechsel.bisher(defaults),
+                    neu: konto,
+                    bisherZugang: KontoWechsel.bisherZugang(defaults),
+                    neuZugang: zugang
+                ) {
+                    AppLogger.connection.info("Anderes Konto per OAuth angemeldet — lokale Daten des vorigen werden geleert")
+                    await beiKontoWechsel()
+                    NotificationCenter.default.post(name: .kontoGewechselt, object: nil)
+                    if konto == nil { defaults.removeObject(forKey: KontoWechsel.schluessel) }
+                }
+                KontoWechsel.merke(konto, in: defaults)
+                KontoWechsel.merkeZugang(zugang, in: defaults)
+            }
+
+            KeychainStore.save(key: "serverURL", value: endpoints.urlString)
+            if let externalServerURL {
+                saveExternalServerURL(externalServerURL)
+            }
+            KeychainStore.delete(key: "apiKey")
+            KeychainStore.delete(key: "email")
+            KeychainStore.delete(key: "password")
+            KeychainStore.save(key: "sessionToken", value: trimmedToken)
+            self.sessionToken = trimmedToken
+            refreshConfiguredState()
+
+            let previousRoute = self.activeRoute
+            let oldClient = self.apiClient
+            let oldPipeline = self.imagePipeline
+            self.imagePipeline = Self.makeImagePipeline(
+                apiKey: "",
+                sessionToken: trimmedToken,
+                baseConfiguration: sessionCfg,
+                delegate: cacheKeyDelegate,
+                cacheSetup: { thumb in
+                    self.thumbnailCache = thumb
+                }
+            )
+            applySavedCacheLimits()
+            self.apiClient = client
+            self.activeRoute = chosenRoute
+            self.state = .connected(version: version)
+            stoppeWiederverbinden()
+            if previousRoute != chosenRoute {
+                NotificationCenter.default.post(name: .serverRouteDidChange, object: nil)
+            }
+            startNetworkMonitoring()
+            Self.scheduleSessionShutdown(client: oldClient, pipeline: oldPipeline)
+        } catch {
+            captureCertificateRefusal(from: error)
+            if let apiFehler = error as? APIError, let text = apiFehler.errorDescription {
+                state = .error(text)
+            } else if let refused = ServerTrust.refused(in: error) {
+                state = .error(refused.errorDescription ?? "The server's certificate isn't trusted.")
+            } else {
+                state = .error("Connection failed: \(error.localizedDescription)")
+            }
+            throw error
         }
     }
 
@@ -607,13 +923,15 @@ final class ConnectionManager {
     /// Baut dabei einen apiClient aus den gespeicherten Credentials (kein Ping), damit
     /// MainView (das apiClient: nicht-optional erwartet) funktioniert.
     private func goOfflineIfCached() {
+        let savedApiKey = KeychainStore.read(key: "apiKey") ?? ""
+        let savedToken = KeychainStore.read(key: "sessionToken")
         guard let rawURL = KeychainStore.read(key: "serverURL"),
-              let apiKey = KeychainStore.read(key: "apiKey") else {
+              !savedApiKey.isEmpty || !(savedToken?.isEmpty ?? true) else {
             state = .disconnected
             return
         }
         var urlString = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !urlString.hasPrefix("http") {
+        if !urlString.lowercased().hasPrefix("http://") && !urlString.lowercased().hasPrefix("https://") {
             urlString = "http://\(urlString)"
         }
         if urlString.hasSuffix("/") {
@@ -638,16 +956,26 @@ final class ConnectionManager {
         // apiClient ohne Ping aufbauen, damit das lokale Raster ohne Netzwerkwartezeit rendert
         let extURL = Self.normalizeServerURL(KeychainStore.read(key: "externalServerURL") ?? "")
         cacheKeyDelegate.updateEndpoints(primary: url, external: extURL)
-        let client = ImmichAPIClient(baseURL: url, canonicalBaseURL: url, apiKey: apiKey, sessionConfiguration: sitzungsKonfiguration)
+        let client = ImmichAPIClient(
+            baseURL: url,
+            canonicalBaseURL: url,
+            apiKey: savedApiKey,
+            sessionToken: savedToken,
+            sessionConfiguration: sitzungsKonfiguration
+        )
+        let oldClient = self.apiClient
+        let oldPipeline = self.imagePipeline
         self.imagePipeline = Self.makeImagePipeline(
-            apiKey: apiKey,
+            apiKey: savedApiKey,
+            sessionToken: savedToken,
+            baseConfiguration: sitzungsKonfiguration,
             delegate: cacheKeyDelegate,
             cacheSetup: { thumb in
                 self.thumbnailCache = thumb
             }
         )
         self.apiClient = client
-        self.sessionToken = KeychainStore.read(key: "sessionToken")
+        self.sessionToken = savedToken
         self.state = .offline
         applySavedCacheLimits()
         AppLogger.connection.info("Kaltstart mit lokalem Cache — zeige Raster sofort")
@@ -655,6 +983,7 @@ final class ConnectionManager {
         if !prueftKaltstartVerbindung && !verbindetAutomatisch {
             starteWiederverbinden()
         }
+        Self.scheduleSessionShutdown(client: oldClient, pipeline: oldPipeline)
     }
 
     /// Prüft, ob es je etwas zu zeigen gab — ohne ModelContext, daher über UserDefaults.
@@ -682,8 +1011,10 @@ final class ConnectionManager {
 
     /// Reconnect using saved credentials (auto-reconnect — fällt auf Offline-Modus zurück wenn kein Netz)
     func reconnect() async {
+        let savedApiKey = KeychainStore.read(key: "apiKey") ?? ""
+        let savedToken = KeychainStore.read(key: "sessionToken")
         guard let urlString = KeychainStore.read(key: "serverURL"),
-              let apiKey = KeychainStore.read(key: "apiKey") else {
+              !savedApiKey.isEmpty || !(savedToken?.isEmpty ?? true) else {
             return
         }
         // Wiederholung, Pfadwechsel und der Knopf können sich überschneiden: Zwei
@@ -692,8 +1023,14 @@ final class ConnectionManager {
         verbindetAutomatisch = true
         defer { verbindetAutomatisch = false }
         let email = KeychainStore.read(key: "email")
-        let password = KeychainStore.read(key: "password")
-        await connect(serverURL: urlString, apiKey: apiKey, email: email, password: password, isAutoReconnect: true)
+        await connect(
+            serverURL: urlString,
+            apiKey: savedApiKey,
+            sessionToken: savedToken,
+            email: email,
+            password: nil,
+            isAutoReconnect: true
+        )
         // Gescheitert (etwa „Erneut verbinden“ ohne Server): weiter versuchen.
         if state.isOffline, wiederverbindenTask == nil { starteWiederverbinden() }
     }
@@ -745,13 +1082,20 @@ final class ConnectionManager {
         // unter den Händen wegbricht. Die Nachricht geht synchron raus.
         NotificationCenter.default.post(name: .connectionDidDisconnect, object: nil)
         KeychainStore.deleteAll()
+        ServerTrust.clearStore()
+        ServerTrust.forgetAll()
+        pendingCertificateRefusal = nil
         KeyRechteSpeicher.vergiss()
         keyRechte = KeyRechte()
         routeProbeTask?.cancel()
         routeProbeTask = nil
+
+        let oldClient = apiClient
+        let oldPipeline = imagePipeline
         apiClient = nil
         imagePipeline = nil
         thumbnailCache = nil
+        sessionToken = nil
         activeRoute = .primary
         cacheKeyDelegate.updateEndpoints(primary: nil, external: nil)
         isLockedFolderUnlocked = false
@@ -759,13 +1103,39 @@ final class ConnectionManager {
         stoppeWiederverbinden()
         state = .disconnected
         refreshConfiguredState()
+
+        Task { await LiveMotions.shared.removeAll() }
+        Self.scheduleSessionShutdown(client: oldClient, pipeline: oldPipeline)
+    }
+
+    /// Hält abgelöste `URLSession`s noch `delay` (Standard 30 Sekunden) am Leben und schließt sie danach
+    /// geordnet (`finishTasksAndInvalidate`), statt laufende Downloads hart abzubrechen.
+    internal static func scheduleSessionShutdown(
+        client: ImmichAPIClient?,
+        pipeline: ImagePipeline?,
+        delay: Duration = .seconds(30),
+        onFinish: (@Sendable () -> Void)? = nil
+    ) {
+        guard client != nil || pipeline != nil else {
+            onFinish?()
+            return
+        }
+        Task { @MainActor in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            client?.finishSessionsAndInvalidate()
+            (pipeline?.configuration.dataLoader as? DataLoader)?.session.finishTasksAndInvalidate()
+            withExtendedLifetime((client, pipeline)) {}
+            onFinish?()
+        }
     }
 
     /// Ein Aufruf ist mit 403 an `recht` gescheitert: für diesen Key merken, damit
     /// die Oberfläche die Aktion ab sofort ausblendet — auch nach einem Neustart.
     func merkeAbgelehnt(_ recht: String) {
         keyRechte.merkeAbgelehnt(recht)
-        if let apiKey = KeychainStore.read(key: "apiKey") {
+        if let apiKey = KeychainStore.read(key: "apiKey"), !apiKey.isEmpty {
             KeyRechteSpeicher.speichereAbgelehnt(keyRechte.abgelehnt, apiKey: apiKey)
         }
     }
@@ -836,8 +1206,10 @@ final class ConnectionManager {
     /// Primär-URL (`Lokal`) und externer URL (`Remote`) gewechselt werden sollte.
     @discardableResult
     func pruefeOptimaleRoute() async -> ServerRouteKind? {
+        let savedApiKey = KeychainStore.read(key: "apiKey") ?? ""
+        let savedToken = KeychainStore.read(key: "sessionToken")
         guard let primaryURL = Self.normalizeServerURL(serverURL),
-              let apiKey = KeychainStore.read(key: "apiKey") else {
+              !savedApiKey.isEmpty || !(savedToken?.isEmpty ?? true) else {
             return nil
         }
         let extURL = Self.normalizeServerURL(externalServerURL)
@@ -852,7 +1224,8 @@ final class ConnectionManager {
             let probe = ImmichAPIClient(
                 baseURL: candidateURL,
                 canonicalBaseURL: primaryURL,
-                apiKey: apiKey,
+                apiKey: savedApiKey,
+                sessionToken: savedToken,
                 sessionConfiguration: sessionCfg,
                 anfrageFrist: timeout
             )
@@ -944,16 +1317,34 @@ final class ConnectionManager {
 
     // MARK: - Image Pipeline
 
+    nonisolated static func configureMemoryCache(_ cache: ImageCache) {
+        #if os(iOS)
+        // iOS: 460 MB Footprint schon bei 133 Assets gemessen — die Einzelbild-
+        // Vorschauen (1440 px, dekodiert ~8–11 MB je Stück) landen im selben
+        // Speicher-Cache. 160 MB halten weiter mehrere Bildschirme Thumbnails;
+        // Nukes Eintragsgrenze (10 % davon) lässt einzelne Riesenbilder draußen.
+        cache.costLimit = 160 * 1024 * 1024
+        #else
+        cache.costLimit = 500 * 1024 * 1024
+        #endif
+        cache.ttl = 1800
+    }
+
     private static func makeImagePipeline(
         apiKey: String,
+        sessionToken: String? = nil,
+        baseConfiguration: URLSessionConfiguration = .default,
         delegate: (any ImagePipelineDelegate)? = nil,
         cacheSetup: @escaping (DataCache?) -> Void
     ) -> ImagePipeline {
-        let sessionConfig = URLSessionConfiguration.default
-        sessionConfig.httpAdditionalHeaders = [
-            "x-api-key": apiKey,
-            "Accept": "image/*",
-        ]
+        let sessionConfig = (baseConfiguration.copy() as? URLSessionConfiguration) ?? URLSessionConfiguration.default
+        var headers: [String: String] = ["Accept": "image/*"]
+        if !apiKey.isEmpty {
+            headers["x-api-key"] = apiKey
+        } else if let sessionToken, !sessionToken.isEmpty {
+            headers["Authorization"] = "Bearer \(sessionToken)"
+        }
+        sessionConfig.httpAdditionalHeaders = headers
         // Kein HTTP-Cache: Nuke bringt mit ImageCache (Speicher) und DataCache (Platte,
         // 5 GB) bereits zwei Schichten mit, die `invalidateAssetCaches` gezielt räumen
         // kann. Der URLCache wäre eine dritte, die niemand räumt — und weil Immich
@@ -964,10 +1355,10 @@ final class ConnectionManager {
 
         var config = ImagePipeline.Configuration()
         let loader = DataLoader(configuration: sessionConfig)
-        // Nuke reicht `willPerformHTTPRedirection` an diesen Delegaten weiter —
-        // sonst folgte die Pipeline einer Weiterleitung samt `x-api-key` auf
-        // einen fremden Host (belegt an `SichereWeiterleitung`).
-        loader.delegate = SichereWeiterleitung.shared
+        // Nuke reicht `willPerformHTTPRedirection` und Auth-Challenges per Completion-Handler
+        // weiter — `PipelineSessionDelegate` verbindet beide mit `SichereWeiterleitung`
+        // und `ServerTrust`.
+        loader.delegate = PipelineSessionDelegate.shared
         config.dataLoader = loader
         #if os(macOS)
         // Raster-Thumbnails im Hintergrund fertig dekodieren — sonst dekodiert Core
@@ -976,19 +1367,9 @@ final class ConnectionManager {
         config.makeImageDecoder = ThumbnailVorDekodierer.fabrik
         #endif
 
-        // Memory cache: ~500 MB for decoded thumbnails
-        // At ~100KB per 150px thumbnail, this holds ~5000 decoded images,
-        // enough for smooth scrolling through several screens without eviction.
-        let imageCache = ImageCache()
-        #if os(iOS)
-        // iOS: 460 MB Footprint schon bei 133 Assets gemessen — die Einzelbild-
-        // Vorschauen (1440 px, dekodiert ~8–11 MB je Stück) landen im selben
-        // Speicher-Cache. 160 MB halten weiter mehrere Bildschirme Thumbnails;
-        // Nukes Eintragsgrenze (10 % davon) lässt einzelne Riesenbilder draußen.
-        imageCache.costLimit = 160 * 1024 * 1024
-        #else
-        imageCache.costLimit = 500 * 1024 * 1024
-        #endif
+        // Einheitliches Memory-Cache-Budget (kein zweites 512-MB-Budget neben ImageCache.shared).
+        let imageCache = AppEnvironment.isRunningTests ? ImageCache() : ImageCache.shared
+        Self.configureMemoryCache(imageCache)
         config.imageCache = imageCache
 
         // Disk cache: single cache for both thumbnails and full-size images

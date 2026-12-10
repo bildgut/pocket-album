@@ -17,7 +17,7 @@ final class GridIndexStore: Sendable {
     /// (redirected to a temp directory when running under XCTest).
     static let shared: GridIndexStore = {
         let dbURL = AppEnvironment.supportDirectory.appending(path: "grid_index.sqlite")
-        return GridIndexStore(path: dbURL.path)
+        return GridIndexStore(path: dbURL.path, deferVacuum: true)
     }()
 
     private let dbPath: String
@@ -59,12 +59,12 @@ final class GridIndexStore: Sendable {
     /// nicht als `Sendable` markiert — die Eigenschaft wird nie neu zugewiesen.
     nonisolated(unsafe) private let defaults: UserDefaults
 
-    init(path: String, defaults: UserDefaults = AppEnvironment.defaults) {
+    init(path: String, defaults: UserDefaults = AppEnvironment.defaults, deferVacuum: Bool = false) {
         self.dbPath = path
         self.defaults = defaults
         // Open + migrate on the write queue first so the schema exists before
         // any read connection is opened.
-        writeQueue.sync { self.openWriteConnection() }
+        writeQueue.sync { self.openWriteConnection(deferVacuum: deferVacuum) }
         readQueue.sync  { self.openReadConnection()  }
     }
 
@@ -77,13 +77,19 @@ final class GridIndexStore: Sendable {
 
     /// Opens the write connection and applies any pending schema migrations.
     /// Must only be called from writeQueue.
-    private func openWriteConnection() {
+    private func openWriteConnection(deferVacuum: Bool) {
         guard sqlite3_open(dbPath, &writeDB) == SQLITE_OK else {
             AppLogger.app.error("GridIndexStore: failed to open write DB at \(self.dbPath)")
             return
         }
         migrateSchema()
-        vacuumIfFragmented()
+        if deferVacuum {
+            writeQueue.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+                self?.vacuumIfFragmented()
+            }
+        } else {
+            vacuumIfFragmented()
+        }
     }
 
     /// Ab welchem Anteil leerer Seiten sich ein `VACUUM` lohnt. Nach vielen Resyncs
@@ -96,6 +102,7 @@ final class GridIndexStore: Sendable {
     /// Einmal beim Öffnen, noch vor der Leseverbindung — dauert bei 100 MB unter einer
     /// Sekunde und läuft nur, wenn wirklich viel leer steht.
     private func vacuumIfFragmented() {
+        guard writeDB != nil else { return }
         func zahl(_ sql: String) -> Int64 {
             var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
@@ -122,8 +129,9 @@ final class GridIndexStore: Sendable {
             return
         }
         // Mirror performance settings on the read connection
-        execOn(readDB, "PRAGMA journal_mode = WAL")
-        execOn(readDB, "PRAGMA cache_size = -4000")  // 4 MB read cache
+        execOn(readDB, "PRAGMA cache_size = -16000")     // 16 MB read cache
+        execOn(readDB, "PRAGMA mmap_size = 134217728")   // 128 MB Memory-Mapped I/O
+        execOn(readDB, "PRAGMA temp_store = MEMORY")
     }
 
     private func migrateSchema() {
@@ -133,7 +141,7 @@ final class GridIndexStore: Sendable {
         execOn(writeDB, "PRAGMA cache_size = -8000")  // 8MB write-side cache
 
         // MARK: - Schema Versioning
-        let currentVersion = 11
+        let currentVersion = 12
         let userVersion: Int32 = {
             var stmt: OpaquePointer?
             sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &stmt, nil)
@@ -178,6 +186,10 @@ final class GridIndexStore: Sendable {
             exec("CREATE INDEX IF NOT EXISTS idx_grid_stack_child ON grid_assets(isStackChild) WHERE isStackChild = 1")
         }
 
+        func addRatingColumn() {
+            exec("ALTER TABLE grid_assets ADD COLUMN rating INTEGER")
+        }
+
         if userVersion >= 6 && userVersion < currentVersion {
             // Ein DROP würde hier 165.000 Zeilen verwerfen und den nächsten Kaltstart
             // über den langsamen SwiftData-Pfad erzwingen — für ein paar Spalten ein
@@ -195,6 +207,9 @@ final class GridIndexStore: Sendable {
             }
             if userVersion <= 10 {
                 addStackColumns()
+            }
+            if userVersion <= 11 {
+                addRatingColumn()
             }
             exec("PRAGMA user_version = \(currentVersion)")
         } else if userVersion < currentVersion {
@@ -234,7 +249,8 @@ final class GridIndexStore: Sendable {
                 exifOrientation INTEGER,
                 stackId TEXT,
                 isStackChild INTEGER NOT NULL DEFAULT 0,
-                stackBadgeText TEXT
+                stackBadgeText TEXT,
+                rating INTEGER
             )
         """)
 
@@ -458,6 +474,25 @@ final class GridIndexStore: Sendable {
         return result
     }
 
+    /// SQLite erlaubt konservativ maximal 999 gebundene Variablen pro Statement.
+    static let sqliteVariableChunkSize = 900
+
+    /// Teilt beliebig große ID-Listen in SQLite-sichere Chunks (≤ 900 Variablen).
+    private static func forEachChunk<T>(
+        of items: [T],
+        chunkSize: Int = sqliteVariableChunkSize,
+        _ body: (ArraySlice<T>) throws -> Void
+    ) rethrows {
+        guard !items.isEmpty else { return }
+        let step = max(1, chunkSize)
+        var offset = 0
+        while offset < items.count {
+            let end = min(offset + step, items.count)
+            try body(items[offset..<end])
+            offset = end
+        }
+    }
+
     /// Load visible assets for a specific ID set.
     ///
     /// Stapel-Kinder (meist die RAW-Hälfte eines Paars) sind standardmäßig
@@ -468,29 +503,32 @@ final class GridIndexStore: Sendable {
         guard !ids.isEmpty else { return [] }
 
         var result: [Asset] = []
+        result.reserveCapacity(ids.count)
+        let stapelFilter = ohneStapelKinder ? " AND isStackChild = 0" : ""
+
         readQueue.sync {
             guard let db = readDB else { return }
 
-            let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
-            let stapelFilter = ohneStapelKinder ? " AND isStackChild = 0" : ""
-            let sql = """
-                SELECT \(Self.selectColumns)
-                FROM grid_assets
-                WHERE id IN (\(placeholders))
-                  AND isTrashed = 0 AND isArchived = 0 AND isHidden = 0\(stapelFilter)
-            """
+            Self.forEachChunk(of: ids) { chunk in
+                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+                let sql = """
+                    SELECT \(Self.selectColumns)
+                    FROM grid_assets
+                    WHERE id IN (\(placeholders))
+                      AND isTrashed = 0 AND isArchived = 0 AND isHidden = 0\(stapelFilter)
+                """
 
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-            defer { sqlite3_finalize(stmt) }
+                var stmt: OpaquePointer?
+                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+                defer { sqlite3_finalize(stmt) }
 
-            for (index, id) in ids.enumerated() {
-                bindText(stmt, Int32(index + 1), id)
-            }
+                for (index, id) in chunk.enumerated() {
+                    bindText(stmt, Int32(index + 1), id)
+                }
 
-            result.reserveCapacity(ids.count)
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                result.append(assetFromRow(stmt))
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    result.append(assetFromRow(stmt))
+                }
             }
         }
 
@@ -583,7 +621,7 @@ final class GridIndexStore: Sendable {
         id, type, fileCreatedAt, isFavorite, isArchived, isTrashed, isHidden, \
         duration, thumbhash, width, height, originalFileName, fileModifiedAt, \
         lensModel, cameraModel, city, country, livePhotoVideoId, \
-        latitude, longitude, cameraMake, fileSizeInByte, stackId, stackBadgeText
+        latitude, longitude, cameraMake, fileSizeInByte, stackId, stackBadgeText, rating
         """
 
     // MARK: - Upserts
@@ -608,8 +646,8 @@ final class GridIndexStore: Sendable {
                 (id, type, fileCreatedAt, isFavorite, isArchived, isTrashed, isHidden,
                  duration, thumbhash, width, height, originalFileName, fileModifiedAt, lensModel, cameraModel,
                  city, country, livePhotoVideoId, latitude, longitude, cameraMake, fileSizeInByte, checksum,
-                 stackId, isStackChild, stackBadgeText)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 stackId, isStackChild, stackBadgeText, rating)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     type             = excluded.type,
                     fileCreatedAt    = excluded.fileCreatedAt,
@@ -635,7 +673,8 @@ final class GridIndexStore: Sendable {
                     checksum         = COALESCE(excluded.checksum, grid_assets.checksum),
                     stackId          = COALESCE(excluded.stackId, grid_assets.stackId),
                     isStackChild     = CASE WHEN excluded.stackId IS NOT NULL THEN excluded.isStackChild ELSE grid_assets.isStackChild END,
-                    stackBadgeText   = COALESCE(excluded.stackBadgeText, grid_assets.stackBadgeText)
+                    stackBadgeText   = COALESCE(excluded.stackBadgeText, grid_assets.stackBadgeText),
+                    rating           = excluded.rating
             """
 
             var stmt: OpaquePointer?
@@ -675,6 +714,7 @@ final class GridIndexStore: Sendable {
                 bindOptionalText(stmt, 24, asset.stackId)
                 sqlite3_bind_int(stmt, 25, asset.isStackChild ? 1 : 0)
                 bindOptionalText(stmt, 26, asset.stackBadgeText)
+                bindOptionalInt(stmt, 27, RatingShortcut.normalizedRating(asset.exifInfo?.rating ?? 0))
 
                 sqlite3_step(stmt)
             }
@@ -942,7 +982,8 @@ final class GridIndexStore: Sendable {
                     width          = CASE WHEN ?14 = 1 THEN ?9  ELSE COALESCE(width, ?9)   END,
                     height         = CASE WHEN ?14 = 1 THEN ?10 ELSE COALESCE(height, ?10) END,
                     exifOrientation = ?11,
-                    exifCheckedAt  = ?12
+                    exifCheckedAt  = ?12,
+                    rating         = ?15
                 WHERE id = ?13
             """
 
@@ -981,6 +1022,7 @@ final class GridIndexStore: Sendable {
                 // Überschreiben nur, wenn die Orientierung tatsächlich etwas ändert —
                 // siehe die lange Begründung über dieser Funktion.
                 sqlite3_bind_int(stmt, 14, (tauscht && hatMasse) ? 1 : 0)
+                bindOptionalInt(stmt, 15, RatingShortcut.normalizedRating(exif.rating ?? 0))
                 sqlite3_step(stmt)
             }
 
@@ -1026,11 +1068,8 @@ final class GridIndexStore: Sendable {
 
         readQueue.sync {
             guard let db = readDB else { readable = false; return }
-            var offset = 0
-            while offset < ids.count {
-                let chunk = Array(ids[offset..<min(offset + 900, ids.count)])
-                offset += chunk.count
-
+            Self.forEachChunk(of: ids) { chunk in
+                guard readable else { return }
                 let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
                 let sql = """
                     SELECT id, NULLIF(TRIM(cameraModel), ''), exifCheckedAt IS NOT NULL,
@@ -1187,12 +1226,7 @@ final class GridIndexStore: Sendable {
                 return
             }
 
-            // SQLite erlaubt konservativ 999 gebundene Variablen pro Statement.
-            var offset = 0
-            while offset < ids.count {
-                let chunk = Array(ids[offset..<min(offset + 900, ids.count)])
-                offset += chunk.count
-
+            Self.forEachChunk(of: ids) { chunk in
                 let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
                 let sql = """
                     SELECT id FROM grid_assets
@@ -1204,7 +1238,7 @@ final class GridIndexStore: Sendable {
                 guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
                     AppLogger.app.error("idsMissingExifCheck: Statement konnte nicht vorbereitet werden: \(String(cString: sqlite3_errmsg(db)))")
                     readable = false
-                    continue
+                    return
                 }
                 defer { sqlite3_finalize(stmt) }
 
@@ -2733,26 +2767,58 @@ final class GridIndexStore: Sendable {
         }
     }
 
+    /// Aktualisiert die Sterne-Bewertung (`1...5`, bzw. `0` → `NULL`) für mehrere Assets
+    /// auf der seriellen Write-Queue.
+    func updateRating(assetIds: [String], rating: Int) {
+        guard !assetIds.isEmpty else { return }
+        let storedRating = RatingShortcut.normalizedRating(rating)
+        writeQueue.sync {
+            guard let db else { return }
+
+            exec("BEGIN TRANSACTION")
+
+            let sql = "UPDATE grid_assets SET rating = ? WHERE id = ?"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+                exec("ROLLBACK")
+                return
+            }
+            defer { sqlite3_finalize(stmt) }
+
+            for id in assetIds {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                bindOptionalInt(stmt, 1, storedRating)
+                bindText(stmt, 2, id)
+                sqlite3_step(stmt)
+            }
+
+            exec("COMMIT")
+        }
+    }
+
     /// Liest den aktuellen `isFavorite`-Zustand der angegebenen Asset-IDs aus SQLite.
     func favoriteStates(for ids: [String]) -> [String: Bool] {
         guard !ids.isEmpty else { return [:] }
         var result: [String: Bool] = [:]
+        result.reserveCapacity(ids.count)
         readQueue.sync {
             guard let db = readDB else { return }
-            let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
-            let sql = "SELECT id, isFavorite FROM grid_assets WHERE id IN (\(placeholders))"
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-            defer { sqlite3_finalize(stmt) }
-            for (index, id) in ids.enumerated() {
-                bindText(stmt, Int32(index + 1), id)
-            }
-            result.reserveCapacity(ids.count)
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                if let c = sqlite3_column_text(stmt, 0) {
-                    let id = String(cString: c)
-                    let isFav = sqlite3_column_int(stmt, 1) != 0
-                    result[id] = isFav
+            Self.forEachChunk(of: ids) { chunk in
+                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+                let sql = "SELECT id, isFavorite FROM grid_assets WHERE id IN (\(placeholders))"
+                var stmt: OpaquePointer?
+                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+                defer { sqlite3_finalize(stmt) }
+                for (index, id) in chunk.enumerated() {
+                    bindText(stmt, Int32(index + 1), id)
+                }
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    if let c = sqlite3_column_text(stmt, 0) {
+                        let id = String(cString: c)
+                        let isFav = sqlite3_column_int(stmt, 1) != 0
+                        result[id] = isFav
+                    }
                 }
             }
         }
@@ -3900,7 +3966,8 @@ final class GridIndexStore: Sendable {
                 latitude: columnOptionalDouble(stmt, 18),
                 longitude: columnOptionalDouble(stmt, 19),
                 focalLength: nil, fNumber: nil, iso: nil, exposureTime: nil,
-                lensModel: lensModel
+                lensModel: lensModel,
+                rating: columnOptionalInt(stmt, 24)
             ),
             width: columnOptionalInt(stmt, 9),
             height: columnOptionalInt(stmt, 10),
@@ -3908,6 +3975,189 @@ final class GridIndexStore: Sendable {
             stackBadgeText: columnOptionalText(stmt, 23),
             livePhotoVideoId: columnOptionalText(stmt, 17)
         )
+    }
+
+    // MARK: - Speicherplatz-Analyse
+
+    /// Berechnet den Speicherverbrauch nach Medienart direkt aus `grid_assets`.
+    ///
+    /// Stapel-Kinder (`isStackChild = 1`, z. B. RAW neben JPEG) werden bewusst
+    /// mitgezählt — beide Dateien belegen realen Speicherplatz auf dem Server.
+    func loadStorageOverview(includeArchived: Bool = false) -> StorageOverview {
+        var counts: [StorageMediaCategory: Int] = [:]
+        var bytesByCategory: [StorageMediaCategory: Int64] = [:]
+        var totalAssets = 0
+        var totalBytes: Int64 = 0
+        var assetsWithoutSize = 0
+
+        readQueue.sync {
+            guard let db = readDB else { return }
+            let archiveClause = includeArchived ? "" : "AND isArchived = 0 "
+            let sql = """
+                SELECT type, originalFileName, fileSizeInByte
+                FROM grid_assets
+                WHERE isTrashed = 0 AND isHidden = 0 \(archiveClause)
+                """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let typeRaw = columnText(stmt, 0)
+                let fileName = columnText(stmt, 1)
+                let sizeOpt = columnOptionalInt(stmt, 2)
+                let category = StorageMediaCategory.classify(typeRaw: typeRaw, fileName: fileName)
+
+                totalAssets += 1
+                counts[category, default: 0] += 1
+
+                if let size = sizeOpt, size > 0 {
+                    let b = Int64(size)
+                    bytesByCategory[category, default: 0] += b
+                    totalBytes += b
+                } else {
+                    assetsWithoutSize += 1
+                }
+            }
+        }
+
+        let categories = StorageMediaCategory.allCases.map { cat in
+            StorageCategoryStats(
+                category: cat,
+                count: counts[cat] ?? 0,
+                totalBytes: bytesByCategory[cat] ?? 0
+            )
+        }
+        return StorageOverview(
+            totalBytes: totalBytes,
+            totalAssets: totalAssets,
+            assetsWithoutSize: assetsWithoutSize,
+            categories: categories
+        )
+    }
+
+    /// Liefert die größten Assets aus `grid_assets`, absteigend nach `fileSizeInByte`.
+    ///
+    /// - Parameters:
+    ///   - category: Optionaler Filter auf eine Medienart (`nil` = alle).
+    ///   - minBytes: Mindestgröße in Bytes (`0` = alle mit bekannter Größe).
+    ///   - includeArchived: Archivierte Assets einschließen.
+    ///   - limit: Obergrenze der gelieferten Einträge.
+    func loadLargestAssets(
+        category: StorageMediaCategory? = nil,
+        minBytes: Int64 = 0,
+        includeArchived: Bool = false,
+        limit: Int = 500
+    ) -> [Asset] {
+        var result: [Asset] = []
+        let clampedLimit = max(1, limit)
+        result.reserveCapacity(min(clampedLimit, 500))
+
+        readQueue.sync {
+            guard let db = readDB else { return }
+            let archiveClause = includeArchived ? "" : "AND isArchived = 0 "
+            let typeClause: String
+            switch category {
+            case .videos:
+                typeClause = "AND type = 'VIDEO' "
+            case .raw, .photos:
+                typeClause = "AND type = 'IMAGE' "
+            case .other:
+                typeClause = "AND type NOT IN ('VIDEO', 'IMAGE') "
+            case nil:
+                typeClause = ""
+            }
+
+            // Für `.raw` und `.photos` entscheidet die Dateiendung in Swift
+            // (`MediaType.isRawFile`), daher kein SQL-LIMIT bei diesen beiden Filtern —
+            // wir brechen ab, sobald `clampedLimit` Treffer gesammelt sind.
+            let needsPostFilter = (category == .raw || category == .photos)
+            let limitClause = needsPostFilter ? "" : "LIMIT ?"
+            let sql = """
+                SELECT \(Self.selectColumns)
+                FROM grid_assets
+                WHERE isTrashed = 0 AND isHidden = 0 \(archiveClause)\(typeClause)
+                  AND fileSizeInByte IS NOT NULL AND fileSizeInByte >= ?
+                ORDER BY fileSizeInByte DESC, fileCreatedAt DESC
+                \(limitClause)
+                """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+
+            sqlite3_bind_int64(stmt, 1, max(1, minBytes))
+            if !needsPostFilter {
+                sqlite3_bind_int64(stmt, 2, Int64(clampedLimit))
+            }
+
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if needsPostFilter {
+                    let fileName = columnText(stmt, 11)
+                    let isRaw = MediaType.isRawFile(fileName: fileName, path: nil)
+                    if category == .raw && !isRaw { continue }
+                    if category == .photos && isRaw { continue }
+                }
+                result.append(assetFromRow(stmt))
+                if result.count >= clampedLimit { break }
+            }
+        }
+        return result
+    }
+}
+
+// MARK: - Speicherplatz-Analyse Typen
+
+/// Medien-Kategorie für die Speicherplatz-Übersicht.
+enum StorageMediaCategory: String, CaseIterable, Identifiable, Sendable {
+    case videos = "Videos"
+    case raw    = "RAW"
+    case photos = "Fotos"
+    case other  = "Sonstige"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .videos: return "video.fill"
+        case .raw:    return "r.square.fill"
+        case .photos: return "photo.fill"
+        case .other:  return "doc.fill"
+        }
+    }
+
+    static func classify(typeRaw: String, fileName: String) -> StorageMediaCategory {
+        if typeRaw == AssetType.video.rawValue {
+            return .videos
+        }
+        if typeRaw == AssetType.image.rawValue {
+            return MediaType.isRawFile(fileName: fileName, path: nil) ? .raw : .photos
+        }
+        return .other
+    }
+}
+
+/// Aggregierte Speicherdaten für eine einzelne Medien-Kategorie.
+struct StorageCategoryStats: Sendable, Equatable, Identifiable {
+    let category: StorageMediaCategory
+    let count: Int
+    let totalBytes: Int64
+
+    var id: StorageMediaCategory { category }
+}
+
+/// Gesamtergebnis der lokalen Speicherplatz-Analyse.
+struct StorageOverview: Sendable, Equatable {
+    let totalBytes: Int64
+    let totalAssets: Int
+    let assetsWithoutSize: Int
+    let categories: [StorageCategoryStats]
+
+    func fraction(for category: StorageMediaCategory) -> Double {
+        guard totalBytes > 0,
+              let stat = categories.first(where: { $0.category == category }) else {
+            return 0
+        }
+        return Double(stat.totalBytes) / Double(totalBytes)
     }
 }
 

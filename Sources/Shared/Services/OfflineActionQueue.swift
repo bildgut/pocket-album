@@ -181,22 +181,22 @@ final class OfflineActionQueue {
         switch action.actionType {
         case "favorite":
             for id in action.assetIds {
-                try await apiClient.toggleFavorite(assetId: id, isFavorite: true)
+                try await apiClient.toggleFavorite(assetId: id, isFavorite: true, maxAttempts: 1)
             }
         case "unfavorite":
             for id in action.assetIds {
-                try await apiClient.toggleFavorite(assetId: id, isFavorite: false)
+                try await apiClient.toggleFavorite(assetId: id, isFavorite: false, maxAttempts: 1)
             }
         case "archive":
             for id in action.assetIds {
-                try await apiClient.toggleArchive(assetId: id, isArchived: true)
+                try await apiClient.toggleArchive(assetId: id, isArchived: true, maxAttempts: 1)
             }
         case "unarchive":
             for id in action.assetIds {
-                try await apiClient.toggleArchive(assetId: id, isArchived: false)
+                try await apiClient.toggleArchive(assetId: id, isArchived: false, maxAttempts: 1)
             }
         case "delete":
-            try await apiClient.deleteAssets(ids: action.assetIds)
+            try await apiClient.deleteAssets(ids: action.assetIds, maxAttempts: 1)
         default:
             AppLogger.offline.warning("Unknown action type: \(action.actionType)")
         }

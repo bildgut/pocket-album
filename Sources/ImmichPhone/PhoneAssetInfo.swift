@@ -59,26 +59,60 @@ struct PhoneAssetInfo: Equatable, Sendable {
             || aufloesung != nil || dateigroesse != nil || dateityp != nil
     }
 
-    init(asset: Asset, sprache: Locale = .current) {
-        let teile = Self.zerlege(asset.localDateTime ?? asset.exifInfo?.dateTimeOriginal ?? asset.fileCreatedAt)
-        if let teile {
+    private static let formatCache = AssetInfoFormatCache()
+
+    private final class AssetInfoFormatCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private let calendar: Calendar = {
             var kalender = Calendar(identifier: .gregorian)
             kalender.timeZone = TimeZone(identifier: "UTC") ?? .gmt
-            let komponenten = DateComponents(
-                year: teile.jahr, month: teile.monat, day: teile.tag,
-                hour: teile.stunde, minute: teile.minute
-            )
-            let date = kalender.date(from: komponenten)
-            func formatierer(_ vorlage: String) -> DateFormatter {
-                let f = DateFormatter()
-                f.locale = sprache
-                f.timeZone = kalender.timeZone
-                f.setLocalizedDateFormatFromTemplate(vorlage)
-                return f
-            }
-            datum = date.map { formatierer("yMMMMd").string(from: $0) }
-            uhrzeit = date.map { formatierer("jm").string(from: $0) }
-            wochentag = date.map { formatierer("EEEE").string(from: $0) }
+            return kalender
+        }()
+        private var formatters: [String: DateFormatter] = [:]
+
+        func formattedDateParts(
+            year: Int,
+            month: Int,
+            day: Int,
+            hour: Int,
+            minute: Int,
+            locale: Locale
+        ) -> (datum: String, uhrzeit: String, wochentag: String)? {
+            let komponenten = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)
+            guard let date = calendar.date(from: komponenten) else { return nil }
+            let fDatum = formatter(template: "yMMMMd", locale: locale)
+            let fUhr = formatter(template: "jm", locale: locale)
+            let fTag = formatter(template: "EEEE", locale: locale)
+            return (fDatum.string(from: date), fUhr.string(from: date), fTag.string(from: date))
+        }
+
+        private func formatter(template: String, locale: Locale) -> DateFormatter {
+            let key = "\(locale.identifier)|\(template)"
+            lock.lock(); defer { lock.unlock() }
+            if let existing = formatters[key] { return existing }
+            let f = DateFormatter()
+            f.locale = locale
+            f.timeZone = calendar.timeZone
+            f.setLocalizedDateFormatFromTemplate(template)
+            formatters[key] = f
+            return f
+        }
+    }
+
+    init(asset: Asset, sprache: Locale = .current) {
+        let teile = Self.zerlege(asset.localDateTime ?? asset.exifInfo?.dateTimeOriginal ?? asset.fileCreatedAt)
+        if let teile,
+           let formatted = Self.formatCache.formattedDateParts(
+               year: teile.jahr,
+               month: teile.monat,
+               day: teile.tag,
+               hour: teile.stunde,
+               minute: teile.minute,
+               locale: sprache
+           ) {
+            datum = formatted.datum
+            uhrzeit = formatted.uhrzeit
+            wochentag = formatted.wochentag
         } else {
             datum = nil; uhrzeit = nil; wochentag = nil
         }

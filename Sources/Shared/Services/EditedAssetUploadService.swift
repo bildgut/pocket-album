@@ -24,10 +24,14 @@ enum EditedAssetUploadService {
 
     /// Lädt die bearbeitete Datei als neues Asset hoch. Original bleibt unangetastet.
     /// - Returns: ID des neuen Assets.
-    static func upload(_ u: EditedUpload, apiClient: ImmichAPIClient) async throws -> String {
+    static func upload(
+        _ u: EditedUpload,
+        apiClient: ImmichAPIClient,
+        onProgress: (@Sendable (_ bytesSent: Int64, _ expectedBytes: Int64) -> Void)? = nil
+    ) async throws -> String {
         let (sourceURL, cleanupSource) = try sourceFileURL(for: u)
         defer { cleanupSource() }
-        return try await uploadFile(sourceURL, upload: u, apiClient: apiClient)
+        return try await uploadFile(sourceURL, upload: u, apiClient: apiClient, onProgress: onProgress)
     }
 
     /// Lädt hoch und stapelt das neue Asset auf `primaryAssetId`.
@@ -101,6 +105,48 @@ enum EditedAssetUploadService {
         }
     }
 
+    /// Momentaufnahme aller Server-Metadaten, die vor dem Ersetzen vom Original
+    /// gesichert und vor dem Löschen auf das neue Asset übertragen werden.
+    struct OriginalMetadataSnapshot: Equatable, Sendable {
+        let isFavorite: Bool
+        let isArchived: Bool
+        let description: String?
+        let rating: Int?
+        let dateTimeOriginal: String?
+        let latitude: Double?
+        let longitude: Double?
+        let albumIds: [String]
+        let tagIds: [String]
+
+        init(detail: Asset, albumIds: [String], fallbackToFileCreatedAt: Bool = false) {
+            self.isFavorite = detail.isFavorite
+            self.isArchived = detail.isArchived
+            let trimmedDesc = detail.exifInfo?.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.description = (trimmedDesc?.isEmpty == false) ? detail.exifInfo?.description : nil
+            self.rating = detail.exifInfo?.rating
+            if let dto = detail.exifInfo?.dateTimeOriginal, !dto.isEmpty {
+                self.dateTimeOriginal = dto
+            } else if fallbackToFileCreatedAt, !detail.fileCreatedAt.isEmpty {
+                self.dateTimeOriginal = detail.fileCreatedAt
+            } else {
+                self.dateTimeOriginal = nil
+            }
+            if let lat = detail.exifInfo?.latitude, let lon = detail.exifInfo?.longitude {
+                self.latitude = lat
+                self.longitude = lon
+            } else {
+                self.latitude = nil
+                self.longitude = nil
+            }
+            self.albumIds = albumIds
+            self.tagIds = detail.tags?.map(\.id) ?? []
+        }
+
+        var hasMetadataFieldsToUpdate: Bool {
+            description != nil || rating != nil || dateTimeOriginal != nil
+        }
+    }
+
     /// Ergebnis des Ersetzen-Pfads.
     ///
     /// Neben der neuen Asset-ID liefert dies den vom Original übernommenen
@@ -112,60 +158,128 @@ enum EditedAssetUploadService {
         let isFavorite: Bool
     }
 
-    /// Lädt hoch, überträgt Favorit/Alben des Originals auf das neue Asset und
+    /// Baut den Zieldateinamen beim Ersetzen durch eine lokale Datei:
+    /// behält den ursprünglichen Stammnamen des Originals und übernimmt die Endung
+    /// der neuen Datei (z. B. `IMG_1234.MOV` + `crunched.mp4` → `IMG_1234.mp4`).
+    static func replacementFileName(originalFileName: String, replacementURL: URL) -> String {
+        let newExt = replacementURL.pathExtension
+        guard !newExt.isEmpty else { return originalFileName }
+        let stem = (originalFileName as NSString).deletingPathExtension
+        guard !stem.isEmpty else { return replacementURL.lastPathComponent }
+        return "\(stem).\(newExt)"
+    }
+
+    /// Ersetzt ein bestehendes Asset durch eine lokale Datei (z. B. ein mit Video-Crunch
+    /// verkleinertes Video), überträgt alle Server-Metadaten (Aufnahmedatum, GPS,
+    /// Beschreibung, Bewertung, Favorit, Archiv, Alben, Tags) und verschiebt erst danach
+    /// das Original in den Papierkorb.
+    static func replaceAssetWithLocalFile(
+        fileURL: URL,
+        originalAsset: Asset,
+        apiClient: ImmichAPIClient,
+        onProgress: (@Sendable (_ bytesSent: Int64, _ expectedBytes: Int64) -> Void)? = nil,
+        onPhaseChange: (@Sendable (String) -> Void)? = nil
+    ) async throws -> ReplaceResult {
+        let upload = EditedUpload(
+            data: nil,
+            fileURL: fileURL,
+            fileName: replacementFileName(
+                originalFileName: originalAsset.originalFileName,
+                replacementURL: fileURL
+            ),
+            fileCreatedAt: originalAsset.fileCreatedAt,
+            fileModifiedAt: originalAsset.fileModifiedAt
+        )
+        return try await uploadAndReplace(
+            upload,
+            originalAsset: originalAsset,
+            preserveOriginalTimestamp: true,
+            apiClient: apiClient,
+            onProgress: onProgress,
+            onPhaseChange: onPhaseChange
+        )
+    }
+
+    /// Lädt hoch, überträgt alle Server-Metadaten (Favorit, Archiv, Datum, GPS,
+    /// Beschreibung, Bewertung, Alben, Tags) des Originals auf das neue Asset und
     /// verschiebt danach das Original in den Papierkorb.
     static func uploadAndReplace(
         _ u: EditedUpload,
         originalAsset: Asset,
-        apiClient: ImmichAPIClient
+        preserveOriginalTimestamp: Bool = false,
+        apiClient: ImmichAPIClient,
+        onProgress: (@Sendable (_ bytesSent: Int64, _ expectedBytes: Int64) -> Void)? = nil,
+        onPhaseChange: (@Sendable (String) -> Void)? = nil
     ) async throws -> ReplaceResult {
-        // Favorit + Alben stehen **vor** dem Hochladen — hier ist noch nichts
+        // Alle Metadaten stehen **vor** dem Hochladen — hier ist noch nichts
         // geschehen, ein Abbruch lässt die Bibliothek unberührt.
         //
         // Zuvor stand hier zweimal `try?`: Schlug eine Abfrage fehl, blieben
         // `isFavorite` false und `albumIds` leer, das Original wanderte trotzdem in
         // den Papierkorb — und die bearbeitete Fassung stand danach in keinem Album.
-        // Ein HTTP-Fehler kostete damit die Albumzugehörigkeit des Fotos.
-        let isFavorite: Bool
-        let albumIds: [String]
+        onPhaseChange?("Metadaten werden gelesen…")
+        let snapshot: OriginalMetadataSnapshot
         do {
-            isFavorite = try await apiClient.getAssetDetail(id: originalAsset.id).isFavorite
-            albumIds = try await apiClient.getAlbumsForAsset(assetId: originalAsset.id).map(\.id)
+            let detail = try await apiClient.getAssetDetail(id: originalAsset.id)
+            let albumIds = try await apiClient.getAlbumsForAsset(assetId: originalAsset.id).map(\.id)
+            snapshot = OriginalMetadataSnapshot(
+                detail: detail,
+                albumIds: albumIds,
+                fallbackToFileCreatedAt: preserveOriginalTimestamp
+            )
         } catch {
             throw ImageEditingError.originalMetadataUnavailable(
                 underlying: error.localizedDescription
             )
         }
-        AppLogger.ui.info("EditedAssetUploadService: original metadata – isFavorite=\(isFavorite), albumCount=\(albumIds.count)")
+        AppLogger.ui.info(
+            "EditedAssetUploadService: original metadata – isFavorite=\(snapshot.isFavorite), isArchived=\(snapshot.isArchived), albums=\(snapshot.albumIds.count), tags=\(snapshot.tagIds.count), hasGPS=\(snapshot.latitude != nil)"
+        )
 
-        // --- Upload des bearbeiteten Bildes ---
-        let newId = try await upload(u, apiClient: apiClient)
+        // --- Upload der neuen Datei ---
+        onPhaseChange?("Wird hochgeladen…")
+        let newId = try await upload(u, apiClient: apiClient, onProgress: onProgress)
         AppLogger.ui.info("EditedAssetUploadService: uploaded new asset \(newId), deleteOriginal=true")
 
-        // --- Original in Papierkorb ---
-        // Erst übertragen, dann löschen. Umgekehrt ist die Quelle im Zweifel schon
-        // weg: Scheiterte ein `addAssetsToAlbum`, lag das Original bereits im
-        // Papierkorb, und das Album hatte sein Foto verloren — lautlos, denn beide
-        // Aufrufe standen unter `try?`.
-        //
-        // Dieselbe Reihenfolge hält `DuplicateActionService` ein; dort sichert sie ein
-        // eigener Test zu ("Die Übernahme läuft vollständig vor dem Löschen"). Ein
-        // Fehlschlag bricht jetzt ab, bevor gelöscht wird: Dann liegen zwar zwei
-        // Fassungen in der Bibliothek, aber keine verliert etwas.
-        if isFavorite {
+        // --- Erst vollständig übertragen, dann Original in den Papierkorb ---
+        // Ein Fehlschlag bricht hier ab, bevor gelöscht wird: Dann liegen zwar zwei
+        // Fassungen in der Bibliothek, aber keine verliert Metadaten oder Alben.
+        onPhaseChange?("Metadaten werden übertragen…")
+        if snapshot.isFavorite {
             try await apiClient.toggleFavorite(assetId: newId, isFavorite: true)
             AppLogger.ui.info("EditedAssetUploadService: set favorite on new asset \(newId)")
         }
-        for albumId in albumIds {
+        if snapshot.isArchived {
+            try await apiClient.toggleArchive(assetId: newId, isArchived: true)
+            AppLogger.ui.info("EditedAssetUploadService: set archived on new asset \(newId)")
+        }
+        if snapshot.hasMetadataFieldsToUpdate {
+            try await apiClient.updateAssetMetadata(
+                assetId: newId,
+                description: snapshot.description,
+                dateTimeOriginal: snapshot.dateTimeOriginal,
+                rating: snapshot.rating
+            )
+            AppLogger.ui.info("EditedAssetUploadService: copied metadata (date/description/rating) to \(newId)")
+        }
+        if let lat = snapshot.latitude, let lon = snapshot.longitude {
+            try await apiClient.updateAssetLocation(assetId: newId, latitude: lat, longitude: lon)
+            AppLogger.ui.info("EditedAssetUploadService: copied GPS location to \(newId)")
+        }
+        for albumId in snapshot.albumIds {
             try await apiClient.addAssetsToAlbum(albumId: albumId, assetIds: [newId])
             AppLogger.ui.info("EditedAssetUploadService: added new asset \(newId) to album \(albumId)")
         }
+        for tagId in snapshot.tagIds {
+            try await apiClient.tagAssets(tagId: tagId, assetIds: [newId])
+            AppLogger.ui.info("EditedAssetUploadService: copied tag \(tagId) to \(newId)")
+        }
 
-        // Upload immer vor Delete. `force: false` → Papierkorb, keine endgültige Löschung.
+        // Upload + Metadaten immer vor Delete. `force: false` → Papierkorb, keine endgültige Löschung.
         try await apiClient.deleteAssets(ids: [originalAsset.id], force: false)
         AppLogger.ui.info("EditedAssetUploadService: moved original \(originalAsset.id) to trash")
 
-        return ReplaceResult(newAssetId: newId, isFavorite: isFavorite)
+        return ReplaceResult(newAssetId: newId, isFavorite: snapshot.isFavorite)
     }
 
     // MARK: - Netzwerk-Upload
@@ -173,12 +287,13 @@ enum EditedAssetUploadService {
     private static func uploadFile(
         _ sourceURL: URL,
         upload u: EditedUpload,
-        apiClient: ImmichAPIClient
+        apiClient: ImmichAPIClient,
+        onProgress: (@Sendable (_ bytesSent: Int64, _ expectedBytes: Int64) -> Void)? = nil
     ) async throws -> String {
         let url = apiClient.baseURL.appending(path: "api/assets")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue(apiClient.apiKey, forHTTPHeaderField: "x-api-key")
+        apiClient.applyAuthHeaders(to: &request)
 
         let boundary = UUID().uuidString
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -202,7 +317,11 @@ enum EditedAssetUploadService {
         )
         defer { try? FileManager.default.removeItem(at: bodyURL) }
 
-        let (data, response) = try await URLSession.shared.upload(for: request, fromFile: bodyURL, delegate: SichereWeiterleitung.shared)
+        let delegate: any URLSessionTaskDelegate = onProgress.map {
+            UploadProgressDelegate(onProgress: $0)
+        } ?? SichereWeiterleitung.shared
+
+        let (data, response) = try await URLSession.shared.upload(for: request, fromFile: bodyURL, delegate: delegate)
         guard let http = response as? HTTPURLResponse, (200...201).contains(http.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -279,5 +398,56 @@ enum EditedAssetUploadService {
 
         try schreibe("\r\n--\(boundary)--\r\n")
         return bodyURL
+    }
+}
+
+/// Gedrosselter `URLSessionTaskDelegate` für Live-Upload-Fortschritt beim Ersetzen
+/// großer Dateien — delegiert Redirect-Prüfungen unverändert an `SichereWeiterleitung`.
+private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let onProgress: @Sendable (Int64, Int64) -> Void
+    private let lock = NSLock()
+    private var lastEmitTime: CFAbsoluteTime = 0
+
+    init(onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        let now = CFAbsoluteTimeGetCurrent()
+        let isDone = totalBytesExpectedToSend > 0 && totalBytesSent >= totalBytesExpectedToSend
+        lock.lock()
+        let shouldEmit: Bool
+        if isDone || (now - lastEmitTime) >= 0.1 {
+            lastEmitTime = now
+            shouldEmit = true
+        } else {
+            shouldEmit = false
+        }
+        lock.unlock()
+        if shouldEmit {
+            onProgress(totalBytesSent, totalBytesExpectedToSend)
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        SichereWeiterleitung.shared.urlSession(
+            session,
+            task: task,
+            willPerformHTTPRedirection: response,
+            newRequest: request,
+            completionHandler: completionHandler
+        )
     }
 }

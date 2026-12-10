@@ -9,31 +9,28 @@ import Testing
 ///
 /// Der Server antwortet je nach Filter mit anderen Fotos, jede Anfrage verzögert.
 /// Nur Land: `jp-neu` mit Folgeseite `jp-alt`. Jahr 2023: `jp-2023`.
-private func verzoegerterServer(mitschnitt: OrteMitschnitt) -> OrteMockURLProtocol.Handler {
+private func verzoegerterServer(mitschnitt: OrteMitschnitt) -> OrteMockURLProtocol.DelayedHandler {
     { request, koerper in
         mitschnitt.merke(request, koerper)
         switch request.url?.path {
         case "/api/search/suggestions":
-            Thread.sleep(forTimeInterval: 0.3)
             return OrteMockURLProtocol.query(request, "type") == "country"
-                ? (200, Data(#"["Japan"]"#.utf8))
-                : (200, Data(#"["Kyoto"]"#.utf8))
+                ? (0.3, 200, Data(#"["Japan"]"#.utf8))
+                : (0.3, 200, Data(#"["Kyoto"]"#.utf8))
         case "/api/search/statistics":
-            Thread.sleep(forTimeInterval: 0.05)
-            return (200, Data(#"{"total":5}"#.utf8))
+            return (0.05, 200, Data(#"{"total":5}"#.utf8))
         case "/api/search/metadata":
-            Thread.sleep(forTimeInterval: 0.3)
             let json = OrteMockURLProtocol.json(koerper)
             let filter = json["filter"] as? [String: Any] ?? [:]
             if let jahr = (filter["takenAt"] as? [String: Any])?["gte"] as? String, jahr.hasPrefix("2023") {
-                return (200, OrteMockURLProtocol.seiteJSON([OrteMockURLProtocol.assetJSON(id: "jp-2023", localDateTime: "2023-05-02T10:00:00.000Z")]))
+                return (0.3, 200, OrteMockURLProtocol.seiteJSON([OrteMockURLProtocol.assetJSON(id: "jp-2023", localDateTime: "2023-05-02T10:00:00.000Z")]))
             }
             if json["cursor"] as? String == "c1" {
-                return (200, OrteMockURLProtocol.seiteJSON([OrteMockURLProtocol.assetJSON(id: "jp-alt", localDateTime: "2024-01-02T10:00:00.000Z")]))
+                return (0.3, 200, OrteMockURLProtocol.seiteJSON([OrteMockURLProtocol.assetJSON(id: "jp-alt", localDateTime: "2024-01-02T10:00:00.000Z")]))
             }
-            return (200, OrteMockURLProtocol.seiteJSON([OrteMockURLProtocol.assetJSON(id: "jp-neu", localDateTime: "2025-11-24T08:10:23.000Z")], nextCursor: "c1"))
+            return (0.3, 200, OrteMockURLProtocol.seiteJSON([OrteMockURLProtocol.assetJSON(id: "jp-neu", localDateTime: "2025-11-24T08:10:23.000Z")], nextCursor: "c1"))
         default:
-            return (404, Data())
+            return (0, 404, Data())
         }
     }
 }
@@ -71,7 +68,7 @@ struct PhoneOrtsChipFilterNebenlaeufigTests {
     @Test("Chip während eines Katalogaufbaus im Hintergrund")
     func chipWaehrendKatalogaufbau() async throws {
         let mitschnitt = OrteMitschnitt()
-        OrteMockURLProtocol.registriere(host: host, verzoegerterServer(mitschnitt: mitschnitt))
+        OrteMockURLProtocol.registriereVerzoegert(host: host, verzoegerterServer(mitschnitt: mitschnitt))
         defer { OrteMockURLProtocol.entferne(host: host) }
         let client = OrteMockURLProtocol.client(host: host)
         let modell = try modell(katalogAlter: 3600)
@@ -94,7 +91,7 @@ struct PhoneOrtsChipFilterNebenlaeufigTests {
     @Test("Chip, während die erste Land-Seite noch lädt")
     func chipWaehrendErsterSeite() async throws {
         let mitschnitt = OrteMitschnitt()
-        OrteMockURLProtocol.registriere(host: host, verzoegerterServer(mitschnitt: mitschnitt))
+        OrteMockURLProtocol.registriereVerzoegert(host: host, verzoegerterServer(mitschnitt: mitschnitt))
         defer { OrteMockURLProtocol.entferne(host: host) }
         let client = OrteMockURLProtocol.client(host: host)
         let modell = try modell(katalogAlter: 0)
@@ -113,7 +110,7 @@ struct PhoneOrtsChipFilterNebenlaeufigTests {
     @Test("Chip, während das Raster weitere Land-Seiten nachlädt")
     func chipWaehrendNachladen() async throws {
         let mitschnitt = OrteMitschnitt()
-        OrteMockURLProtocol.registriere(host: host, verzoegerterServer(mitschnitt: mitschnitt))
+        OrteMockURLProtocol.registriereVerzoegert(host: host, verzoegerterServer(mitschnitt: mitschnitt))
         defer { OrteMockURLProtocol.entferne(host: host) }
         let client = OrteMockURLProtocol.client(host: host)
         let modell = try modell(katalogAlter: 0)

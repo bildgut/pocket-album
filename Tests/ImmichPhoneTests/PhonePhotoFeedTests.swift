@@ -318,3 +318,111 @@ struct PhonePhotoFeedRelevanzTests {
         #expect(feed.eintraege.map(\.id) == ["alt", "neu"])
     }
 }
+
+@Suite("PhonePhotoFeedView: Kaltstart ohne Ladeflackern")
+struct PhonePhotoFeedStartzustandTests {
+    @Test("Lokale Vorschau bleibt beim Kaltstart sichtbar, bis der Feed das erste Mal geladen hat")
+    func kalterStartMitCache() {
+        #expect(PhonePhotoFeedStartzustand.zeigeLokaleVorschau(
+            istOffline: true, zuletztTage: 30, hatLokaleZuletztFotos: false,
+            feedLeer: true, hatJeGeladen: false, filter: .alle
+        ))
+        #expect(PhonePhotoFeedStartzustand.zeigeLokaleVorschau(
+            istOffline: false, zuletztTage: 30, hatLokaleZuletztFotos: true,
+            feedLeer: true, hatJeGeladen: false, filter: .alle
+        ))
+        #expect(!PhonePhotoFeedStartzustand.zeigeLokaleVorschau(
+            istOffline: false, zuletztTage: 30, hatLokaleZuletztFotos: false,
+            feedLeer: true, hatJeGeladen: false, filter: .alle
+        ))
+        #expect(!PhonePhotoFeedStartzustand.zeigeLokaleVorschau(
+            istOffline: false, zuletztTage: 30, hatLokaleZuletztFotos: true,
+            feedLeer: true, hatJeGeladen: true, filter: .alle
+        ))
+        #expect(!PhonePhotoFeedStartzustand.zeigeLokaleVorschau(
+            istOffline: false, zuletztTage: 30, hatLokaleZuletztFotos: true,
+            feedLeer: true, hatJeGeladen: false, filter: .videos
+        ))
+    }
+}
+
+@Suite("PhonePhotoFeed: Inkrementelle Gruppierung")
+struct PhonePhotoFeedIncrementalMergeTests {
+    private static func asset(id: String, localDate: String, favorite: Bool = false) -> Asset {
+        Asset(
+            id: id,
+            type: .image,
+            originalFileName: "\(id).heic",
+            fileCreatedAt: localDate,
+            fileModifiedAt: localDate,
+            localDateTime: localDate,
+            isFavorite: favorite
+        )
+    }
+
+    @Test("Inkrementelles Mergen stimmt über Tagesgrenzen, Zeitzonensprünge und Smart-Search mit Vollbau überein")
+    func mergeEquivalenceAndTimezones() {
+        let page1 = [
+            Self.asset(id: "d5-a", localDate: "2026-09-05T14:00:00.000Z"),
+            Self.asset(id: "d4-a", localDate: "2026-09-04T20:00:00.000Z"),
+        ]
+        let page2 = [
+            // Fortsetzung des 4. Septembers + früherer Tag + Zeitzonen-Sprung zurück auf 5. September
+            Self.asset(id: "d5-tz", localDate: "2026-09-05T00:30:00.000Z", favorite: false),
+            Self.asset(id: "d4-b", localDate: "2026-09-04T10:00:00.000Z"),
+            Self.asset(id: "d3-a", localDate: "2026-09-03T12:00:00.000Z"),
+        ]
+
+        let step1 = PhonePhotoFeed.mergeIncremental(
+            existingAbschnitte: [],
+            existingEintraege: [],
+            existingScrollerSections: [],
+            newAssets: page1,
+            favoritenAenderungen: ["d5-tz": true],
+            bildsuche: false,
+            bildsucheTitel: "Best Matches"
+        )
+        #expect(step1 != nil)
+
+        let step2 = PhonePhotoFeed.mergeIncremental(
+            existingAbschnitte: step1!.abschnitte,
+            existingEintraege: step1!.eintraege,
+            existingScrollerSections: step1!.scrollerSections,
+            newAssets: page2,
+            favoritenAenderungen: ["d5-tz": true],
+            bildsuche: false,
+            bildsucheTitel: "Best Matches"
+        )
+        #expect(step2 != nil)
+
+        let merged = step2!
+        #expect(merged.abschnitte.map(\.id) == ["2026-09-05", "2026-09-04", "2026-09-03"])
+        #expect(merged.abschnitte[0].kacheln.map(\.eintrag.id) == ["d5-a", "d5-tz"])
+        #expect(merged.abschnitte[1].kacheln.map(\.eintrag.id) == ["d4-a", "d4-b"])
+        #expect(merged.abschnitte[2].kacheln.map(\.eintrag.id) == ["d3-a"])
+        #expect(merged.eintraege.map(\.id) == ["d5-a", "d5-tz", "d4-a", "d4-b", "d3-a"])
+        #expect(merged.eintraege[1].isFavorite == true)
+
+        // Jeder flachIndex muss exakt in eintraege zeigen
+        let flatIndices = merged.abschnitte.flatMap { $0.kacheln.map(\.flachIndex) }
+        #expect(flatIndices == [0, 1, 2, 3, 4])
+        #expect(merged.scrollerSections.map(\.assetIds) == [
+            ["d5-a", "d5-tz"],
+            ["d4-a", "d4-b"],
+            ["d3-a"]
+        ])
+
+        // Smart-Search behält die eine Sektion bei
+        let searchStep = PhonePhotoFeed.mergeIncremental(
+            existingAbschnitte: [],
+            existingEintraege: [],
+            existingScrollerSections: [],
+            newAssets: page2,
+            favoritenAenderungen: [:],
+            bildsuche: true,
+            bildsucheTitel: "Best Matches"
+        )
+        #expect(searchStep?.abschnitte.map(\.id) == ["bildsuche"])
+        #expect(searchStep?.eintraege.map(\.id) == ["d5-tz", "d4-b", "d3-a"])
+    }
+}

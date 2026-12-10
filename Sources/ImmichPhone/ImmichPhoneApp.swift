@@ -17,8 +17,11 @@ struct ImmichPhoneApp: App {
         // Client die Oberfläche erreicht. Fotos- und Entdecken-Reiter leert
         // `PhoneRootView` auf `.kontoGewechselt` — sie hängen dort als `@State`.
         let connection = ConnectionManager()
-        connection.beiKontoWechsel = {
+        connection.beiKontoWechsel = { [weak connection] in
             await AccountDataPurge.kontoGewechselt(container: PhoneModelContainer.shared)
+            if let connection {
+                await PhoneDriveService.shared.syncConfiguration(connection: connection)
+            }
         }
         PhoneHintergrundDienst.shared.konfiguriere(connection: connection, container: PhoneModelContainer.shared)
         _connectionManager = State(initialValue: connection)
@@ -51,7 +54,56 @@ struct ImmichPhoneApp: App {
                 .environment(connectionManager)
                 .modifier(PhoneOfflineNachholer(connection: connectionManager,
                                                 container: PhoneModelContainer.shared))
+                .modifier(PhoneDriveLifecycleModifier(connection: connectionManager,
+                                                      driveService: PhoneDriveService.shared))
         }
         .modelContainer(PhoneModelContainer.shared)
+    }
+}
+
+private struct PhoneDriveLifecycleModifier: ViewModifier {
+    let connection: ConnectionManager
+    let driveService: PhoneDriveService
+
+    func body(content: Content) -> some View {
+        content
+            .task {
+                guard !AppEnvironment.isRunningTests else { return }
+                await driveService.syncConfiguration(connection: connection)
+            }
+            .onChange(of: connection.state) { _, _ in
+                guard !AppEnvironment.isRunningTests else { return }
+                Task {
+                    await driveService.syncConfiguration(connection: connection)
+                }
+            }
+            .onChange(of: connection.isConfigured) { _, isConfigured in
+                guard !AppEnvironment.isRunningTests else { return }
+                Task {
+                    if isConfigured {
+                        await driveService.syncConfiguration(connection: connection)
+                    } else {
+                        await driveService.removeOnDisconnect()
+                    }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .serverRouteDidChange)) { _ in
+                guard !AppEnvironment.isRunningTests else { return }
+                Task {
+                    await driveService.syncConfiguration(connection: connection)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .connectionDidDisconnect)) { _ in
+                guard !AppEnvironment.isRunningTests else { return }
+                Task {
+                    await driveService.removeOnDisconnect()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .kontoGewechselt)) { _ in
+                guard !AppEnvironment.isRunningTests else { return }
+                Task {
+                    await driveService.syncConfiguration(connection: connection)
+                }
+            }
     }
 }

@@ -22,8 +22,14 @@ struct AssetFilter: Equatable {
     /// Nur RAW-Aufnahmen zeigen.
     var onlyRAW: Bool = false
 
+    /// Nur Live Photos zeigen (Assets mit gepaartem Bewegtbild-Video).
+    var onlyLivePhotos: Bool = false
+
+    /// Mindestbewertung in Sternen (`1...5`). `nil` zeigt alle Bewertungen.
+    var minRating: Int? = nil
+
     var isActive: Bool {
-        preset != .all || cameraModel != nil || city != nil || country != nil || onlyWithoutAlbum || onlyOffline || onlyRAW
+        preset != .all || cameraModel != nil || city != nil || country != nil || onlyWithoutAlbum || onlyOffline || onlyRAW || onlyLivePhotos || minRating != nil
     }
 
     /// - Parameters:
@@ -52,6 +58,8 @@ struct AssetFilter: Equatable {
             if onlyWithoutAlbum, assetIdsInAnyAlbum.contains(asset.id) { return false }
             if onlyOffline, !cachedOfflineAssetIds.contains(asset.id) { return false }
             if onlyRAW, !MediaType.isRawFile(fileName: asset.originalFileName, path: asset.originalPath) { return false }
+            if onlyLivePhotos, (asset.livePhotoVideoId?.isEmpty ?? true) { return false }
+            if let minRating, (asset.exifInfo?.rating ?? 0) < minRating { return false }
             return true
         }
     }

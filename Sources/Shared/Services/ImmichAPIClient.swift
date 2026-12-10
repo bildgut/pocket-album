@@ -1,9 +1,11 @@
+import AVFoundation
 import Foundation
 
 final class ImmichAPIClient {
     private let routeLock = NSLock()
     private var _baseURL: URL
     private var _assetBasePath: URL
+    private var _assetBaseString: String?
     private var _canonicalBaseURL: URL
 
     var baseURL: URL {
@@ -19,6 +21,7 @@ final class ImmichAPIClient {
     }
 
     let apiKey: String
+    let sessionToken: String?
     let sessionConfiguration: URLSessionConfiguration
     private let session: URLSession
     /// Session OHNE x-api-key Default-Header für Endpoints mit Session-Auth
@@ -33,12 +36,46 @@ final class ImmichAPIClient {
     /// Frist ohne Daten für einen Datei-Download.
     static let downloadFrist: TimeInterval = 30
 
+    /// Aktive Authentifizierungs-Kopfzeilen: API-Key hat Vorrang, sonst Bearer-Session-Token.
+    var authHeaders: [String: String] {
+        if !apiKey.isEmpty {
+            return ["x-api-key": apiKey]
+        }
+        if let sessionToken, !sessionToken.isEmpty {
+            return ["Authorization": "Bearer \(sessionToken)"]
+        }
+        return [:]
+    }
+
+    /// Schreibt die aktiven Auth-Header auf einen `URLRequest`.
+    func applyAuthHeaders(to request: inout URLRequest) {
+        for (header, value) in authHeaders {
+            request.setValue(value, forHTTPHeaderField: header)
+        }
+    }
+
+    private func makeRequest(
+        url: URL,
+        method: String = "GET",
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
+        contentType: String? = nil
+    ) -> URLRequest {
+        var request = URLRequest(url: url, cachePolicy: cachePolicy)
+        request.httpMethod = method
+        if let contentType {
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        }
+        applyAuthHeaders(to: &request)
+        return request
+    }
+
     /// - Parameter sessionConfiguration: Basis-Configuration für alle URLSessions
     ///   des Clients. Injizierbar für Tests (z. B. mit `protocolClasses`).
     init(
         baseURL: URL,
         canonicalBaseURL: URL? = nil,
         apiKey: String,
+        sessionToken: String? = nil,
         sessionConfiguration: URLSessionConfiguration = .default,
         editedAssets: EditedAssetsStore = .shared,
         anfrageFrist: TimeInterval = 30
@@ -46,42 +83,150 @@ final class ImmichAPIClient {
         self._baseURL = baseURL
         self._canonicalBaseURL = canonicalBaseURL ?? baseURL
         self.apiKey = apiKey
+        self.sessionToken = sessionToken
         self.sessionConfiguration = sessionConfiguration
         self.editedAssets = editedAssets
-        self._assetBasePath = baseURL.appending(path: "api/assets")
+        let assetBase = baseURL.appending(path: "api/assets")
+        self._assetBasePath = assetBase
+        self._assetBaseString = Self.makeAssetBaseString(from: assetBase)
 
         // URLSession kopiert die Configuration beim Erzeugen — die Session ohne
         // Header zuerst anlegen, bevor die Kopie für die Auth-Session mutiert wird.
         self.sessionAuthSession = URLSession.mitSichererWeiterleitung(sessionConfiguration)
 
-        // Download-Session: ohne Standard-Header (der Key hängt je Anfrage in
+        // Download-Session: ohne Standard-Header (Auth hängt je Anfrage in
         // `downloadToFile`), nur die Frist ist länger.
         let downloadConfig = sessionConfiguration.copy() as! URLSessionConfiguration
         downloadConfig.timeoutIntervalForRequest = Self.downloadFrist
         self.downloadSession = URLSession.mitSichererWeiterleitung(downloadConfig)
 
         let config = sessionConfiguration.copy() as! URLSessionConfiguration
-        config.httpAdditionalHeaders = [
-            "x-api-key": apiKey,
-            "Accept": "application/json",
-        ]
+        var headers = (config.httpAdditionalHeaders as? [String: String]) ?? [:]
+        headers["Accept"] = "application/json"
+        headers.removeValue(forKey: "x-api-key")
+        if !apiKey.isEmpty {
+            headers["x-api-key"] = apiKey
+        } else if let sessionToken, !sessionToken.isEmpty {
+            headers["Authorization"] = "Bearer \(sessionToken)"
+        }
+        config.httpAdditionalHeaders = headers
         // Frist je Anfrage. Für Ping/Version/Schlüssel reicht ``kurzeFrist``: Bei
         // ausgeschaltetem VPN/Tailscale kommt kein Sofortfehler, sondern Schweigen —
         // sonst 30 s „Verbinde…“ trotz vorhandener Offline-Daten.
         config.timeoutIntervalForRequest = anfrageFrist
+        // Keep-Alive gegen Immichs Node.js-Server: Node.js schließt untätige HTTP/1.1-
+        // Sockets standardmäßig nach 5 s (`keepAliveTimeout`), während URLSession sie
+        // länger im Verbindungspool hält. Wir deckeln `httpMaximumConnectionsPerHost`
+        // auf 4 (statt System-Default 6), damit weniger ungenutzte Sockets im Pool
+        // altern; verbleibende Keep-Alive-Abrisse (`.networkConnectionLost` / `ECONNRESET`)
+        // fängt `performData` über `RequestRetryPolicy` ab.
+        if config.httpMaximumConnectionsPerHost > 4 {
+            config.httpMaximumConnectionsPerHost = 4
+        }
         // HTTP/2 multiplexing: URLSession enables it automatically when the server
         // supports it. HTTP/1.1 pipelining (`httpShouldUsePipelining`) is ignored by
         // the modern loader, so it is no longer set.
         self.session = URLSession.mitSichererWeiterleitung(config)
     }
 
+    /// Führt einen `URLRequest` mit zentraler Retry-Richtlinie (``RequestRetryPolicy``) aus.
+    /// Prüft `Task.isCancelled` vor jedem Versuch sowie vor und nach jedem Backoff-Sleep.
+    func performData(
+        for request: URLRequest,
+        using targetSession: URLSession? = nil,
+        retryClass: RetryClass = .freely,
+        maxAttempts: Int = 3
+    ) async throws -> (Data, URLResponse) {
+        try await Self.performData(
+            for: request,
+            using: targetSession ?? session,
+            retryClass: retryClass,
+            maxAttempts: maxAttempts
+        )
+    }
+
+    static func performData(
+        for request: URLRequest,
+        using targetSession: URLSession,
+        retryClass: RetryClass = .freely,
+        maxAttempts: Int = 3,
+        policy: RequestRetryPolicy? = nil
+    ) async throws -> (Data, URLResponse) {
+        let effectivePolicy = policy ?? RequestRetryPolicy(maxAttempts: maxAttempts)
+        let attempts = effectivePolicy.maxAttempts
+
+        for attempt in 0..<attempts {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            do {
+                let (data, response) = try await targetSession.data(for: request)
+                if let http = response as? HTTPURLResponse,
+                   let delay = effectivePolicy.retryDelay(
+                       statusCode: http.statusCode,
+                       retryAfterHeader: http.value(forHTTPHeaderField: "Retry-After"),
+                       error: nil,
+                       attempt: attempt,
+                       retryClass: retryClass
+                   ) {
+                    if Task.isCancelled {
+                        throw CancellationError()
+                    }
+                    AppLogger.api.debug(
+                        "Retry \(attempt + 1)/\(attempts - 1) für \(request.httpMethod ?? "GET") \(request.url?.path() ?? "") nach HTTP \(http.statusCode) in \(String(format: "%.2f", delay))s"
+                    )
+                    if delay > 0 {
+                        try await Task.sleep(for: .seconds(delay))
+                    }
+                    if Task.isCancelled {
+                        throw CancellationError()
+                    }
+                    continue
+                }
+                return (data, response)
+            } catch {
+                if error is CancellationError || Task.isCancelled {
+                    throw error is CancellationError ? error : CancellationError()
+                }
+                if let delay = effectivePolicy.retryDelay(
+                    statusCode: nil,
+                    retryAfterHeader: nil,
+                    error: error,
+                    attempt: attempt,
+                    retryClass: retryClass
+                ) {
+                    if Task.isCancelled {
+                        throw CancellationError()
+                    }
+                    AppLogger.api.debug(
+                        "Retry \(attempt + 1)/\(attempts - 1) für \(request.httpMethod ?? "GET") \(request.url?.path() ?? "") nach Fehler (\(error.localizedDescription)) in \(String(format: "%.2f", delay))s"
+                    )
+                    if delay > 0 {
+                        try await Task.sleep(for: .seconds(delay))
+                    }
+                    if Task.isCancelled {
+                        throw CancellationError()
+                    }
+                    continue
+                }
+                throw error
+            }
+        }
+        throw CancellationError()
+    }
+
+    /// Beendet alle internen `URLSession`s geordnet, sobald laufende Tasks abgeschlossen sind.
+    func finishSessionsAndInvalidate() {
+        session.finishTasksAndInvalidate()
+        sessionAuthSession.finishTasksAndInvalidate()
+        downloadSession.finishTasksAndInvalidate()
+    }
+
     /// `URLSession` hält sich selbst, bis sie invalidiert wird — ohne das blieben
     /// beide Sessions jedes freigegebenen Clients liegen (im iOS-Onboarding entsteht
     /// je Tastendruck einer). `finishTasks…` lässt laufende Anfragen zu Ende laufen.
     deinit {
-        session.finishTasksAndInvalidate()
-        sessionAuthSession.finishTasksAndInvalidate()
-        downloadSession.finishTasksAndInvalidate()
+        finishSessionsAndInvalidate()
     }
 
     /// Frist für die kurzen Erreichbarkeitsprüfungen (Ping, Version, Schlüssel).
@@ -94,13 +239,42 @@ final class ImmichAPIClient {
         return _assetBasePath
     }
 
+    private func assetBase() -> (url: URL, string: String?) {
+        routeLock.lock()
+        defer { routeLock.unlock() }
+        return (_assetBasePath, _assetBaseString)
+    }
+
+    private static func makeAssetBaseString(from assetBaseURL: URL) -> String? {
+        var s = assetBaseURL.absoluteString
+        guard !s.contains("?"), !s.contains("#") else { return nil }
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    private static func isSimpleURLToken(_ s: String) -> Bool {
+        guard !s.isEmpty else { return false }
+        for b in s.utf8 {
+            let isDigit = (0x30...0x39).contains(b)
+            let isUpper = (0x41...0x5A).contains(b)
+            let isLower = (0x61...0x7A).contains(b)
+            let isSafePunct = (b == 0x2D || b == 0x5F)
+            if !(isDigit || isUpper || isLower || isSafePunct) {
+                return false
+            }
+        }
+        return true
+    }
+
     /// Schaltet die aktive Server-Basis-URL im laufenden Betrieb um (z. B. zwischen
     /// Heimnetz-URL und externer URL), ohne dass bestehende Referenzen auf den
     /// `ImmichAPIClient` ungültig werden.
     func updateBaseURL(_ newURL: URL, canonicalURL: URL? = nil) {
         routeLock.lock()
         _baseURL = newURL
-        _assetBasePath = newURL.appending(path: "api/assets")
+        let assetBase = newURL.appending(path: "api/assets")
+        _assetBasePath = assetBase
+        _assetBaseString = Self.makeAssetBaseString(from: assetBase)
         if let canonicalURL {
             _canonicalBaseURL = canonicalURL
         }
@@ -112,10 +286,9 @@ final class ImmichAPIClient {
     /// unbearbeitete Bild, auch Stunden nach einer Drehung.
     private let editedAssets: EditedAssetsStore
 
-    // Shared decoder/encoder — JSONDecoder/JSONEncoder are expensive to allocate.
-    // Reusing one instance per client avoids 36+ allocations per sync cycle.
-    private let jsonDecoder = JSONDecoder()
-    private let jsonEncoder = JSONEncoder()
+    // Pro-Zugriff erzeugte Coder: kein geteilter Zustand über parallele `async let`-Aufrufe.
+    private var jsonDecoder: JSONDecoder { JSONDecoder() }
+    private var jsonEncoder: JSONEncoder { JSONEncoder() }
 
     // MARK: - Server
 
@@ -135,7 +308,7 @@ final class ImmichAPIClient {
 
         let einweg = URLSession.mitSichererWeiterleitung(sessionConfiguration)
         defer { einweg.finishTasksAndInvalidate() }
-        let (data, response) = try await einweg.data(for: request)
+        let (data, response) = try await Self.performData(for: request, using: einweg, retryClass: .onlyUnsent)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
@@ -172,7 +345,7 @@ final class ImmichAPIClient {
 
         let einweg = URLSession.mitSichererWeiterleitung(sessionConfiguration)
         defer { einweg.finishTasksAndInvalidate() }
-        let (data, response) = try await einweg.data(for: request)
+        let (data, response) = try await Self.performData(for: request, using: einweg, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
@@ -237,7 +410,7 @@ final class ImmichAPIClient {
 
         // Session ohne Default-Headers (kein x-api-key!) — aus der injizierten
         // Configuration erzeugt, damit Tests sie mocken können.
-        let (data, response) = try await sessionAuthSession.data(for: request)
+        let (data, response) = try await performData(for: request, using: sessionAuthSession, retryClass: .onlyUnsent)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
@@ -271,7 +444,7 @@ final class ImmichAPIClient {
 
     func ping() async throws -> Bool {
         let url = baseURL.appending(path: "api/server/ping")
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await session.data(for: makeRequest(url: url))
         // 5xx: Der Proxy steht, Immich dahinter nicht — „nicht erreichbar“, nicht
         // „kein Immich“.
         if let status = (response as? HTTPURLResponse)?.statusCode, (500..<600).contains(status) {
@@ -286,13 +459,13 @@ final class ImmichAPIClient {
 
     func getServerAbout() async throws -> ServerAbout {
         let url = baseURL.appending(path: "api/server/about")
-        let (data, _) = try await session.data(from: url)
+        let (data, _) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         return try jsonDecoder.decode(ServerAbout.self, from: data)
     }
 
     func getServerVersion() async throws -> String {
         let url = baseURL.appending(path: "api/server/version")
-        let (data, _) = try await session.data(from: url)
+        let (data, _) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         let sv = try jsonDecoder.decode(ServerVersion.self, from: data)
         return "\(sv.major).\(sv.minor).\(sv.patch)"
     }
@@ -307,7 +480,7 @@ final class ImmichAPIClient {
     /// Abrufen selbst.
     func pruefeSchluessel() async throws {
         let url = baseURL.appending(path: "api/albums")
-        let (_, response) = try await session.data(from: url)
+        let (_, response) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         // Eine Weiterleitung auf denselben Host lässt ``SichereWeiterleitung`` zu —
         // landet sie auf einer Anmeldeseite, käme ein 200 mit HTML zurück.
@@ -345,7 +518,7 @@ final class ImmichAPIClient {
         request.httpBody = try JSONEncoder().encode(Koerper(name: name, permissions: rechte))
         let sitzung = URLSession.mitSichererWeiterleitung(sessionConfiguration)
         defer { sitzung.finishTasksAndInvalidate() }
-        let (data, response) = try await sitzung.data(for: request)
+        let (data, response) = try await Self.performData(for: request, using: sitzung, retryClass: .onlyUnsent)
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...201).contains(status) else { throw APIError.httpError(status) }
         return try JSONDecoder().decode(Antwort.self, from: data).secret
@@ -355,7 +528,8 @@ final class ImmichAPIClient {
     /// ohne Schlüssel erreichbar). `false` bei reinen SSO-Servern.
     func passwortLoginErlaubt() async throws -> Bool {
         struct Antwort: Decodable { let passwordLogin: Bool }
-        let (data, _) = try await session.data(from: baseURL.appending(path: "api/server/features"))
+        let url = baseURL.appending(path: "api/server/features")
+        let (data, _) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         return try jsonDecoder.decode(Antwort.self, from: data).passwordLogin
     }
 
@@ -364,7 +538,7 @@ final class ImmichAPIClient {
     func eigeneKeyRechte() async throws -> Set<String> {
         struct Antwort: Decodable { let permissions: [String] }
         let url = baseURL.appending(path: "api/api-keys/me")
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -389,7 +563,7 @@ final class ImmichAPIClient {
     /// Fetch full asset detail including exifInfo
     func getAssetDetail(id: String) async throws -> Asset {
         let url = baseURL.appending(path: "api/assets/\(id)")
-        let (data, _) = try await session.data(from: url)
+        let (data, _) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         return try jsonDecoder.decode(Asset.self, from: data)
     }
 
@@ -414,7 +588,7 @@ final class ImmichAPIClient {
     /// - Returns: `asset` ist `nil`, wenn der Server das Asset nicht kennt.
     func fetchAssetForVerification(id: String) async throws -> (state: AssetServerState, asset: Asset?) {
         let url = baseURL.appending(path: "api/assets/\(id)")
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
@@ -530,9 +704,9 @@ final class ImmichAPIClient {
         ]
 
         var request = URLRequest(url: components.url!)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 {
             let buckets = try jsonDecoder.decode([TimelineBucket].self, from: data)
             AppLogger.api.info("visibility=ARCHIVE filter worked, \(buckets.count) buckets")
@@ -545,9 +719,9 @@ final class ImmichAPIClient {
             URLQueryItem(name: "size", value: "MONTH")
         ]
         request = URLRequest(url: components.url!)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (allData, allResponse) = try await session.data(for: request)
+        let (allData, allResponse) = try await performData(for: request, retryClass: .freely)
         guard let allHttp = allResponse as? HTTPURLResponse, allHttp.statusCode == 200 else {
             throw APIError.httpError((allResponse as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -568,53 +742,65 @@ final class ImmichAPIClient {
         components.queryItems = queryItems
 
         var request = URLRequest(url: components.url!)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             return []
         }
 
-        // Parse columnar format: {"id": [...], "visibility": [...], "fileCreatedAt": [...], ...}
+        return Self.parseBucketAssets(from: data, visibility: visibility)
+    }
+
+    /// Dekodiert die spaltenorientierte Antwort von `GET /api/timeline/bucket`.
+    /// Verwendet `[Any]` + per-Zelle-Cast (`as? String` / `as? Int`), damit JSON-`null`
+    /// (`NSNull`) einzelne Zellen zu `nil` macht statt ganze Spalten zu verlieren.
+    static func parseBucketAssets(from data: Data, visibility: String?) -> [Asset] {
         guard let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let ids = dict["id"] as? [String] else {
+              let ids = dict["id"] as? [Any] else {
             return []
         }
 
-        let visibilityCol   = dict["visibility"]   as? [String]   ?? []
-        let fileCreatedAtCol = dict["fileCreatedAt"] as? [String]   ?? []
-        let thumbhashCol    = dict["thumbhash"]    as? [String?]  ?? []
-        let isFavoriteCol   = dict["isFavorite"]   as? [Bool]     ?? []
-        let isImageCol      = dict["isImage"]      as? [Bool]     ?? []
-        let isTrashedCol    = dict["isTrashed"]    as? [Bool]     ?? []
+        let visibilityCol    = dict["visibility"]    as? [Any] ?? []
+        let fileCreatedAtCol = dict["fileCreatedAt"] as? [Any] ?? []
+        let thumbhashCol     = dict["thumbhash"]     as? [Any] ?? []
+        let isFavoriteCol    = dict["isFavorite"]    as? [Any] ?? []
+        let isImageCol       = dict["isImage"]       as? [Any] ?? []
+        let isTrashedCol     = dict["isTrashed"]     as? [Any] ?? []
         // Stack columns — present in Immich ≥ 1.118
-        let stackIdCol      = dict["stackId"]      as? [String?]  ?? []
-        let stackCountCol   = dict["stackCount"]   as? [Int]      ?? []
+        let stackIdCol       = dict["stackId"]       as? [Any] ?? []
+        let stackCountCol    = dict["stackCount"]    as? [Any] ?? []
 
         var assets: [Asset] = []
+        assets.reserveCapacity(ids.count)
 
         for i in 0..<ids.count {
-            // If visibility filter active, skip non-matching
-            if let visibility, i < visibilityCol.count, visibilityCol[i] != visibility {
+            guard let id = ids[i] as? String, !id.isEmpty else { continue }
+
+            let rowVisibility = i < visibilityCol.count ? (visibilityCol[i] as? String) : nil
+            if let visibility, i < visibilityCol.count, rowVisibility != visibility {
                 continue
             }
 
-            let isArchived = i < visibilityCol.count && visibilityCol[i] == "archive"
-            let createdAt  = i < fileCreatedAtCol.count ? fileCreatedAtCol[i] : ""
-            let isImage    = i < isImageCol.count ? isImageCol[i] : true
-            let stackId    = i < stackIdCol.count ? stackIdCol[i] : nil
-            let stackCount = i < stackCountCol.count ? stackCountCol[i] : nil
+            let isArchived = rowVisibility == "archive"
+            let createdAt  = (i < fileCreatedAtCol.count ? fileCreatedAtCol[i] as? String : nil) ?? ""
+            let isImage    = (i < isImageCol.count ? isImageCol[i] as? Bool : nil) ?? true
+            let isFavorite = (i < isFavoriteCol.count ? isFavoriteCol[i] as? Bool : nil) ?? false
+            let thumbhash  = i < thumbhashCol.count ? thumbhashCol[i] as? String : nil
+            let isTrashed  = (i < isTrashedCol.count ? isTrashedCol[i] as? Bool : nil) ?? false
+            let stackId    = i < stackIdCol.count ? stackIdCol[i] as? String : nil
+            let stackCount = i < stackCountCol.count ? stackCountCol[i] as? Int : nil
 
             let asset = Asset(
-                id: ids[i],
+                id: id,
                 type: isImage ? .image : .video,
                 originalFileName: "",
                 fileCreatedAt: createdAt,
                 fileModifiedAt: createdAt,
-                isFavorite: i < isFavoriteCol.count ? isFavoriteCol[i] : false,
+                isFavorite: isFavorite,
                 isArchived: isArchived,
-                thumbhash: i < thumbhashCol.count ? thumbhashCol[i] : nil,
-                isTrashed: i < isTrashedCol.count ? isTrashedCol[i] : false,
+                thumbhash: thumbhash,
+                isTrashed: isTrashed,
                 stackId: stackId,
                 stackCount: stackCount
             )
@@ -633,9 +819,9 @@ final class ImmichAPIClient {
         ]
 
         var request = URLRequest(url: components.url!)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await performData(for: request, retryClass: .freely)
         guard let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let visCol = dict["visibility"] as? [Any] else {
             return ["NO_VISIBILITY_COL": 0]
@@ -663,7 +849,7 @@ final class ImmichAPIClient {
     /// Get asset counts from server statistics
     func getAssetStatistics() async throws -> AssetStatistics {
         let url = baseURL.appending(path: "api/assets/statistics")
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -679,13 +865,32 @@ final class ImmichAPIClient {
     /// Dieselbe URL mit ausdrücklich gewählter Fassung — für die Cache-Räumung, die
     /// beide Schlüssel treffen muss, und für die Wartelogik nach einer Bearbeitung.
     func thumbnailURL(assetId: String, size: ThumbnailSize, edited: Bool) -> URL {
+        let base = assetBase()
+        if let baseString = base.string, Self.isSimpleURLToken(assetId) {
+            let suffix = edited ? "&edited=true" : ""
+            if let fastURL = URL(string: "\(baseString)/\(assetId)/thumbnail?size=\(size.rawValue)\(suffix)") {
+                return fastURL
+            }
+        }
         var items = [URLQueryItem(name: "size", value: size.rawValue)]
         if edited { items.append(URLQueryItem(name: "edited", value: "true")) }
-        return assetBasePath.appending(path: "\(assetId)/thumbnail").appending(queryItems: items)
+        return base.url.appending(path: "\(assetId)/thumbnail").appending(queryItems: items)
     }
 
     func originalURL(assetId: String) -> URL {
         assetBasePath.appending(path: "\(assetId)/original")
+    }
+
+    /// Lädt Thumbnail- oder Vorschau-Daten authentifiziert über die bestehende Session.
+    func downloadThumbnailData(assetId: String, size: ThumbnailSize = .preview) async throws -> Data {
+        let url = thumbnailURL(assetId: assetId, size: size)
+        var request = URLRequest(url: url)
+        applyAuthHeaders(to: &request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
+        if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
+            throw APIError.httpError(httpResponse.statusCode)
+        }
+        return data
     }
 
     /// Die Volldarstellung fürs **Anzeigen** — `edited=true` nur, wenn das Asset
@@ -781,7 +986,7 @@ final class ImmichAPIClient {
     func downloadOriginal(assetId: String) async throws -> (data: Data, filename: String) {
         let url = originalURL(assetId: assetId)
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
         // Stream to a temp file — zero in-memory buffering of the full body
         let (tempURL, response) = try await downloadSession.download(for: request)
@@ -810,15 +1015,21 @@ final class ImmichAPIClient {
     }
 
     /// Download the original asset file directly to a destination URL (zero RAM spike).
-    /// Used by LocalFileCacheManager so large videos never enter process memory at all.
+    /// Used by LocalFileCacheManager and „Original herunterladen" so large videos never
+    /// enter process memory at all.
     /// Returns the suggested filename extracted from Content-Disposition.
     @discardableResult
-    func downloadOriginalToFile(assetId: String, destinationURL: URL) async throws -> String {
+    func downloadOriginalToFile(
+        assetId: String,
+        destinationURL: URL,
+        onProgress: (@Sendable (_ bytesWritten: Int64, _ expectedBytes: Int64) -> Void)? = nil
+    ) async throws -> String {
         let url = originalURL(assetId: assetId)
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (tempURL, response) = try await downloadSession.download(for: request)
+        let progressDelegate = onProgress.map { DownloadProgressDelegate(onProgress: $0) }
+        let (tempURL, response) = try await downloadSession.download(for: request, delegate: progressDelegate)
 
         if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
             try? FileManager.default.removeItem(at: tempURL)
@@ -856,7 +1067,7 @@ final class ImmichAPIClient {
         metrik: (@Sendable (OfflineTransferMetrik) -> Void)? = nil
     ) async throws -> String? {
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         let messer = metrik == nil ? nil : DownloadMetrikDelegate()
         defer { if let m = messer?.ergebnis { metrik?(m) } }
         let (tempURL, response) = try await downloadSession.download(for: request, delegate: messer)
@@ -898,10 +1109,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try jsonEncoder.encode(DownloadInfoRequest(assetIds: assetIds, albumId: albumId))
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let http = response as? HTTPURLResponse, (200...201).contains(http.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -915,7 +1126,7 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try jsonEncoder.encode(DownloadArchiveRequest(assetIds: assetIds))
 
         let (tempURL, response) = try await downloadSession.download(for: request)
@@ -974,12 +1185,12 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         
         let body = ["assets": assets]
         request.httpBody = try jsonEncoder.encode(body)
         
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -992,7 +1203,7 @@ final class ImmichAPIClient {
 
     func getAlbums() async throws -> [Album] {
         let url = baseURL.appending(path: "api/albums")
-        let (data, _) = try await session.data(from: url)
+        let (data, _) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         return try jsonDecoder.decode([Album].self, from: data)
     }
 
@@ -1000,9 +1211,8 @@ final class ImmichAPIClient {
     func getAlbumsForAsset(assetId: String) async throws -> [Album] {
         var components = URLComponents(url: baseURL.appending(path: "api/albums"), resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "assetId", value: assetId)]
-        var request = URLRequest(url: components.url!)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        let (data, response) = try await session.data(for: request)
+        let request = makeRequest(url: components.url!)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         // Wirft statt eine leere Liste zu melden: „In keinem Album" ist eine Aussage,
         // und aus einem HTTP-Fehler lässt sie sich nicht ableiten.
         //
@@ -1030,10 +1240,12 @@ final class ImmichAPIClient {
     func getSharedAlbums() async throws -> [Album] {
         var components = URLComponents(url: baseURL.appending(path: "api/albums"), resolvingAgainstBaseURL: false)!
         components.queryItems = [
-            URLQueryItem(name: "shared", value: "true"),
-            URLQueryItem(name: "isShared", value: "true")
+            URLQueryItem(name: "shared", value: "true")
         ]
-        let (data, _) = try await session.data(from: components.url!)
+        let (data, response) = try await performData(for: makeRequest(url: components.url!), retryClass: .freely)
+        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+            throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
+        }
         return try jsonDecoder.decode([Album].self, from: data)
     }
 
@@ -1062,11 +1274,15 @@ final class ImmichAPIClient {
 
     func getAlbumDetail(id: String, fastFail: Bool = false) async throws -> AlbumDetail {
         let url = baseURL.appending(path: "api/albums/\(id)")
-        var request = URLRequest(url: url)
+        var request = makeRequest(url: url)
         if fastFail {
             request.timeoutInterval = 3
         }
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await performData(
+            for: request,
+            retryClass: .freely,
+            maxAttempts: fastFail ? 1 : 3
+        )
         var detail = try jsonDecoder.decode(AlbumDetail.self, from: data)
         
         if detail.assets.isEmpty && detail.assetCount > 0 {
@@ -1080,9 +1296,7 @@ final class ImmichAPIClient {
     /// PATCH /api/albums/{albumId}   body: { "albumThumbnailAssetId": "<assetId>" }
     func setAlbumCover(albumId: String, assetId: String) async throws {
         let url = baseURL.appending(path: "api/albums/\(albumId)")
-        var request = URLRequest(url: url)
-        request.httpMethod = "PATCH"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var request = makeRequest(url: url, method: "PATCH", contentType: "application/json")
         let body = ["albumThumbnailAssetId": assetId]
         request.httpBody = try jsonEncoder.encode(body)
 
@@ -1092,7 +1306,7 @@ final class ImmichAPIClient {
         // Albumliste lud neu und zeigte weiter das alte Cover, ohne Fehler und
         // ohne Logzeile. Erreichbar mit 403 bei einem geteilten Album und mit 400
         // bei einer Aufnahme, die dem Album nicht angehört.
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...204).contains(statusCode) else {
             let bodyStr = String(data: data, encoding: .utf8) ?? "nil"
@@ -1105,7 +1319,7 @@ final class ImmichAPIClient {
     /// GET /api/tags
     func getTags() async throws -> [TagInfo] {
         let url = baseURL.appending(path: "api/tags")
-        let (data, _) = try await session.data(from: url)
+        let (data, _) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         return try jsonDecoder.decode([TagInfo].self, from: data)
     }
 
@@ -1125,10 +1339,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try jsonEncoder.encode(["tags": [normalized]])
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse,
               (200...201).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
@@ -1153,10 +1367,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try jsonEncoder.encode(["name": name])
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse,
               (200...201).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
@@ -1177,10 +1391,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try jsonEncoder.encode(["ids": assetIds])
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse,
               (200...204).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
@@ -1195,10 +1409,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try jsonEncoder.encode(["ids": assetIds])
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .onlyUnsent)
         guard let httpResponse = response as? HTTPURLResponse,
               (200...204).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
@@ -1233,10 +1447,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try jsonEncoder.encode(Body(query: query, filter: filter, size: min(max(size, 1), 1000)))
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard statusCode == 200 else {
             if statusCode == 400 {
@@ -1279,10 +1493,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try jsonEncoder.encode(query)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
             if statusCode == 400 {
@@ -1309,10 +1523,10 @@ final class ImmichAPIClient {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            applyAuthHeaders(to: &request)
             request.httpBody = try jsonEncoder.encode(AssetSearchQuery(filter: filter, cursor: cursor, size: 1000))
 
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await performData(for: request, retryClass: .freely)
             guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
                 throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
             }
@@ -1343,10 +1557,10 @@ final class ImmichAPIClient {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            applyAuthHeaders(to: &request)
             request.httpBody = try jsonEncoder.encode(AssetSearchQuery(filter: filter, cursor: cursor, size: 1000))
 
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await performData(for: request, retryClass: .freely)
             guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
                 throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
             }
@@ -1390,10 +1604,10 @@ final class ImmichAPIClient {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            applyAuthHeaders(to: &request)
             request.httpBody = try jsonEncoder.encode(AssetSearchQuery(filter: filter, cursor: cursor, size: 1000))
 
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await performData(for: request, retryClass: .freely)
             guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
                 throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
             }
@@ -1422,9 +1636,9 @@ final class ImmichAPIClient {
         if let state { items.append(URLQueryItem(name: "state", value: state)) }
         components.queryItems = items
         var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -1445,10 +1659,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try jsonEncoder.encode(Koerper(filter: filter))
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -1459,9 +1673,9 @@ final class ImmichAPIClient {
     func getMyUserId() async throws -> String {
         let url = baseURL.appending(path: "api/users/me")
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -1482,7 +1696,7 @@ final class ImmichAPIClient {
         if let id = try? await getMyUserId() { return id }
         var components = URLComponents(url: baseURL.appending(path: "api/albums"), resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "shared", value: "false")]
-        guard let (data, response) = try? await session.data(from: components.url!),
+        guard let (data, response) = try? await performData(for: makeRequest(url: components.url!), retryClass: .freely),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let alben = try? jsonDecoder.decode([Album].self, from: data) else { return nil }
         return alben.lazy.compactMap(\.owner?.id).first
@@ -1505,7 +1719,7 @@ final class ImmichAPIClient {
 
     func getPerson(id: String) async throws -> Person {
         let url = baseURL.appending(path: "api/people/\(id)")
-        let (data, _) = try await session.data(from: url)
+        let (data, _) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         return try jsonDecoder.decode(Person.self, from: data)
     }
 
@@ -1532,7 +1746,7 @@ final class ImmichAPIClient {
             ]
             guard let url = components?.url else { throw APIError.invalidResponse }
 
-            let (data, antwort) = try await session.data(from: url)
+            let (data, antwort) = try await performData(for: makeRequest(url: url), retryClass: .freely)
             // Ohne `person.read` antwortet der Server 403 — vorher endete das als
             // Dekodierfehler, nicht von einem Netzfehler zu unterscheiden.
             if let status = (antwort as? HTTPURLResponse)?.statusCode, status == 401 || status == 403 {
@@ -1557,10 +1771,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try JSONSerialization.data(withJSONObject: ["ids": sourceIds])
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .onlyUnsent)
         guard let http = response as? HTTPURLResponse, (200...201).contains(http.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -1592,10 +1806,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -1635,9 +1849,9 @@ final class ImmichAPIClient {
         if let isSaved { items.append(URLQueryItem(name: "isSaved", value: isSaved ? "true" : "false")) }
         components.queryItems = items.isEmpty ? nil : items
         var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -1657,35 +1871,44 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try jsonEncoder.encode(["isSaved": isSaved])
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
     }
 
-    func updateMemory(id: String, showAt: Date? = nil, hideAt: Date? = nil) async throws {
+    func updateMemory(
+        id: String,
+        isSaved: Bool? = nil,
+        memoryAt: Date? = nil,
+        seenAt: Date? = nil
+    ) async throws {
+        struct MemoryUpdateBody: Encodable {
+            let isSaved: Bool?
+            let memoryAt: String?
+            let seenAt: String?
+        }
+
         let url = baseURL.appending(path: "api/memories/\(id)")
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        
-        var body: [String: String] = [:]
+        applyAuthHeaders(to: &request)
+
         let formatter = ISO8601DateFormatter()
-        
-        if let show = showAt {
-            body["showAt"] = formatter.string(from: show)
-        }
-        if let hide = hideAt {
-            body["hideAt"] = formatter.string(from: hide)
-        }
-        
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (_, response) = try await session.data(for: request)
-        
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        let body = MemoryUpdateBody(
+            isSaved: isSaved,
+            memoryAt: memoryAt.map { formatter.string(from: $0) },
+            seenAt: seenAt.map { formatter.string(from: $0) }
+        )
+        request.httpBody = try jsonEncoder.encode(body)
+        let (_, response) = try await performData(for: request, retryClass: .freely)
+
         guard let httpResponse = response as? HTTPURLResponse,
               (200...299).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
@@ -1696,7 +1919,7 @@ final class ImmichAPIClient {
 
     func getMapMarkers() async throws -> [MapMarker] {
         let url = baseURL.appending(path: "api/map/markers")
-        let (data, _) = try await session.data(from: url)
+        let (data, _) = try await performData(for: makeRequest(url: url), retryClass: .freely)
         return try jsonDecoder.decode([MapMarker].self, from: data)
     }
 
@@ -1759,10 +1982,10 @@ final class ImmichAPIClient {
         guard let url = components.url else { return nil }
 
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await performData(for: request, retryClass: .freely)
             guard let httpResponse = response as? HTTPURLResponse,
                   httpResponse.statusCode == 200,
                   let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1795,10 +2018,10 @@ final class ImmichAPIClient {
         guard let url = components.url else { return [primaryAssetId] }
 
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await performData(for: request, retryClass: .freely)
             guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
                 return [primaryAssetId]
             }
@@ -1821,9 +2044,9 @@ final class ImmichAPIClient {
     func getStacks() async throws -> [Stack] {
         let url = baseURL.appending(path: "api/stacks")
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -1838,14 +2061,14 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
         // Immich expects all asset ids in one flat array; the first becomes primary
         let allIds = [primaryAssetId] + childAssetIds
         let body: [String: Any] = ["assetIds": allIds]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .onlyUnsent)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...201).contains(statusCode) else {
             throw APIError.httpError(statusCode)
@@ -1862,9 +2085,9 @@ final class ImmichAPIClient {
         let url = baseURL.appending(path: "api/stacks/\(stackId)")
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .onlyUnsent)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...204).contains(statusCode) else {
             throw APIError.httpError(statusCode)
@@ -1878,11 +2101,11 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         let body: [String: Any] = ["primaryAssetId": primaryAssetId]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...204).contains(statusCode) else {
             throw APIError.httpError(statusCode)
@@ -1899,9 +2122,9 @@ final class ImmichAPIClient {
     func leseMetadatum(assetId: String, schluessel: String) async throws -> Data? {
         let url = baseURL.appending(path: "api/assets/\(assetId)/metadata")
         var request = URLRequest(url: url)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard statusCode == 200 else { throw APIError.httpError(statusCode) }
 
@@ -1921,12 +2144,12 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         let objekt = try JSONSerialization.jsonObject(with: wert)
         let body: [String: Any] = ["items": [["key": schluessel, "value": objekt]]]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...204).contains(statusCode) else { throw APIError.httpError(statusCode) }
     }
@@ -1937,9 +2160,9 @@ final class ImmichAPIClient {
         let url = baseURL.appending(path: "api/assets/\(assetId)/metadata/\(schluessel)")
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...204).contains(statusCode) || statusCode == 404 else {
             throw APIError.httpError(statusCode)
@@ -1953,13 +2176,13 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
         let body: [String: Any] = ["albumIds": [albumId], "assetIds": assetIds]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         AppLogger.api.debug("addAssetsToAlbum: albumId=\(albumId) assetCount=\(assetIds.count)")
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         let responseText = String(data: data, encoding: .utf8) ?? "<no body>"
         AppLogger.api.debug("addAssetsToAlbum: status=\(statusCode) response=\(responseText)")
@@ -1984,17 +2207,17 @@ final class ImmichAPIClient {
         AlbumMembershipStore.shared.addMembership(albumId: albumId, assetIds: assetIds)
     }
 
-    func toggleFavorite(assetId: String, isFavorite: Bool) async throws {
+    func toggleFavorite(assetId: String, isFavorite: Bool, maxAttempts: Int = 3) async throws {
         let url = baseURL.appending(path: "api/assets/\(assetId)")
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
         let body = ["isFavorite": isFavorite]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely, maxAttempts: maxAttempts)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
             let bodyStr = String(data: data, encoding: .utf8) ?? "nil"
@@ -2004,22 +2227,19 @@ final class ImmichAPIClient {
         AppLogger.api.info("toggleFavorite(\(assetId), \(isFavorite)) → 200 OK")
     }
 
-    func toggleArchive(assetId: String, isArchived: Bool) async throws {
+    func toggleArchive(assetId: String, isArchived: Bool, maxAttempts: Int = 3) async throws {
         let url = baseURL.appending(path: "api/assets/\(assetId)")
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        // Newer Immich uses "visibility" field: "archive" or "timeline"
-        // Also send legacy "isArchived" for backwards compatibility
-        let body: [String: Any] = [
-            "visibility": isArchived ? "archive" : "timeline",
-            "isArchived": isArchived
+        let body: [String: String] = [
+            "visibility": isArchived ? "archive" : "timeline"
         ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.httpBody = try jsonEncoder.encode(body)
 
-        let (data, resp) = try await session.data(for: request)
+        let (data, resp) = try await performData(for: request, retryClass: .freely, maxAttempts: maxAttempts)
         guard let httpResponse = resp as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? -1
             let bodyStr = String(data: data, encoding: .utf8) ?? "nil"
@@ -2057,11 +2277,11 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try JSONSerialization.data(
             withJSONObject: Self.locationBody(latitude: latitude, longitude: longitude))
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...204).contains(statusCode) else {
             let bodyStr = String(data: data, encoding: .utf8) ?? "nil"
@@ -2083,13 +2303,13 @@ final class ImmichAPIClient {
         var request = URLRequest(url: assetBasePath)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
         var body = Self.locationBody(latitude: latitude, longitude: longitude)
         body["ids"] = ids
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...204).contains(statusCode) else {
             let bodyStr = String(data: data, encoding: .utf8) ?? "nil"
@@ -2126,10 +2346,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .onlyUnsent)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...204).contains(statusCode) else {
             let bodyStr = String(data: data, encoding: .utf8) ?? "nil"
@@ -2151,10 +2371,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try JSONSerialization.data(withJSONObject: ["livePhotoVideoId": videoAssetId])
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard (200...204).contains(statusCode) else {
             let bodyStr = String(data: data, encoding: .utf8) ?? "nil"
@@ -2190,10 +2410,10 @@ final class ImmichAPIClient {
         // 1. Bestehende Bearbeitungen lesen. Die Antwort ist ein Objekt mit `edits`,
         //    kein nacktes Array.
         var getRequest = URLRequest(url: url)
-        getRequest.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &getRequest)
         getRequest.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         var bestehend: [[String: Any]] = []
-        if let (data, response) = try? await session.data(for: getRequest),
+        if let (data, response) = try? await performData(for: getRequest, retryClass: .freely),
            (response as? HTTPURLResponse)?.statusCode == 200,
            let objekt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let liste = objekt["edits"] as? [[String: Any]] {
@@ -2225,8 +2445,8 @@ final class ImmichAPIClient {
             // und der PUT unten würde sie mitschicken.
             var request = URLRequest(url: url)
             request.httpMethod = "DELETE"
-            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-            let (data, resp) = try await session.data(for: request)
+            applyAuthHeaders(to: &request)
+            let (data, resp) = try await performData(for: request, retryClass: .onlyUnsent)
             let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? -1
             guard (200...204).contains(statusCode) else {
                 let bodyStr = String(data: data, encoding: .utf8) ?? "nil"
@@ -2241,10 +2461,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try JSONSerialization.data(withJSONObject: ["edits": neueListe])
 
-        let (data, resp) = try await session.data(for: request)
+        let (data, resp) = try await performData(for: request, retryClass: .onlyUnsent)
         let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? -1
 
         guard (200...299).contains(statusCode) else {
@@ -2263,7 +2483,7 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         
         var body: [String: Any] = ["albumName": name]
         if let desc = description, !desc.isEmpty {
@@ -2271,7 +2491,7 @@ final class ImmichAPIClient {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .onlyUnsent)
         guard let httpResponse = response as? HTTPURLResponse, (200...201).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -2289,7 +2509,7 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "PATCH"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
         var body: [String: Any] = ["albumName": name]
         // `nil` heißt **unverändert lassen**, ein leerer String heißt **löschen**.
@@ -2305,7 +2525,7 @@ final class ImmichAPIClient {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -2320,10 +2540,10 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
         request.httpBody = try JSONSerialization.data(withJSONObject: ["ids": assetIds])
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .onlyUnsent)
         guard let httpResponse = response as? HTTPURLResponse, (200...204).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -2336,9 +2556,9 @@ final class ImmichAPIClient {
         let url = baseURL.appending(path: "api/albums/\(id)")
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .onlyUnsent)
         guard let httpResponse = response as? HTTPURLResponse, (200...204).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -2349,17 +2569,17 @@ final class ImmichAPIClient {
     // MARK: - Trash
 
     /// Soft-delete (force: false) moves to trash; hard-delete (force: true) permanently removes.
-    func deleteAssets(ids: [String], force: Bool = false) async throws {
+    func deleteAssets(ids: [String], force: Bool = false, maxAttempts: Int = 3) async throws {
         let url = baseURL.appending(path: "api/assets")
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
         let body: [String: Any] = ["ids": ids, "force": force]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .onlyUnsent, maxAttempts: maxAttempts)
         guard let httpResponse = response as? HTTPURLResponse, (200...204).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -2383,9 +2603,9 @@ final class ImmichAPIClient {
         ]
 
         var request = URLRequest(url: components.url!)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -2410,9 +2630,9 @@ final class ImmichAPIClient {
         ]
 
         var request = URLRequest(url: components.url!)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             // A failed bucket must throw: silently returning [] would make the
             // SyncEngine trash reconcile purge assets that still exist on the server.
@@ -2432,12 +2652,12 @@ final class ImmichAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
         let body = ["ids": ids]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, (200...204).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -2448,12 +2668,314 @@ final class ImmichAPIClient {
         let url = baseURL.appending(path: "api/trash/empty")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuthHeaders(to: &request)
 
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await performData(for: request, retryClass: .onlyUnsent)
         guard let httpResponse = response as? HTTPURLResponse, (200...204).contains(httpResponse.statusCode) else {
             throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
+    }
+
+    // MARK: - Video Streaming
+
+    /// Erzeugt ein `AVURLAsset` über `VideoStream` (`immich-stream://`) mit den aktiven Auth-Headern,
+    /// damit Token/Key bei Redirects geschützt bleiben und selbstsignierte Zertifikate funktionieren.
+    func makeVideoAsset(assetId: String) -> AVURLAsset {
+        makeVideoAsset(assetId: assetId, streamSession: .shared)
+    }
+
+    /// Testbare Variante mit injizierbarer ``StreamSession``.
+    func makeVideoAsset(assetId: String, streamSession: StreamSession) -> AVURLAsset {
+        VideoStream.asset(
+            url: playbackURL(assetId: assetId),
+            headers: authHeaders,
+            streamSession: streamSession
+        )
+    }
+
+    // MARK: - OAuth / OIDC
+
+    /// Fragt die OAuth-/Login-Konfiguration des Servers ab (`GET /api/server/features` + Button-Text-Fallback).
+    func getOAuthConfig() async throws -> ServerOAuthFeatures {
+        try await Self.getOAuthConfig(baseURL: baseURL, sessionConfiguration: sessionConfiguration)
+    }
+
+    /// Pre-Login-Abfrage der OAuth-Konfiguration gegen eine beliebige Server-URL über `URLSession.mitSichererWeiterleitung`.
+    static func getOAuthConfig(
+        baseURL: URL,
+        sessionConfiguration: URLSessionConfiguration = .default
+    ) async throws -> ServerOAuthFeatures {
+        try await OAuthFlow.fetchFeatures(baseURL: baseURL, sessionConfiguration: sessionConfiguration)
+    }
+
+    /// Startet den OAuth-Flow (`POST /api/oauth/authorize`) und liefert die geprüfte Provider-URL.
+    func oauthAuthorize(redirectUri: String, state: String, codeChallenge: String) async throws -> URL {
+        try await Self.oauthAuthorize(
+            baseURL: baseURL,
+            redirectUri: redirectUri,
+            state: state,
+            codeChallenge: codeChallenge,
+            sessionConfiguration: sessionConfiguration
+        )
+    }
+
+    /// Startet den OAuth-Flow anhand eines ``OAuthAttempt``.
+    func oauthAuthorize(_ attempt: OAuthAttempt) async throws -> URL {
+        try await OAuthFlow.authorize(
+            baseURL: baseURL,
+            attempt: attempt,
+            sessionConfiguration: sessionConfiguration
+        )
+    }
+
+    /// Pre-Login-Start des OAuth-Flows gegen eine beliebige Server-URL über `URLSession.mitSichererWeiterleitung`.
+    static func oauthAuthorize(
+        baseURL: URL,
+        redirectUri: String,
+        state: String,
+        codeChallenge: String,
+        sessionConfiguration: URLSessionConfiguration = .default
+    ) async throws -> URL {
+        struct AuthorizeBody: Encodable {
+            let redirectUri: String
+            let state: String
+            let codeChallenge: String
+        }
+        struct AuthorizeResponse: Decodable {
+            let url: String
+        }
+
+        let endpoint = baseURL.appending(path: "api/oauth/authorize")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(
+            AuthorizeBody(redirectUri: redirectUri, state: state, codeChallenge: codeChallenge)
+        )
+
+        let einweg = URLSession.mitSichererWeiterleitung(sessionConfiguration)
+        defer { einweg.finishTasksAndInvalidate() }
+        let (data, response) = try await Self.performData(for: request, using: einweg, retryClass: .freely)
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.httpError(http.statusCode)
+        }
+        let decoded = try JSONDecoder().decode(AuthorizeResponse.self, from: data)
+        return try OAuthAttempt.validatedProviderURL(decoded.url)
+    }
+
+    /// Tauscht die OAuth-Callback-URL (`POST /api/oauth/callback`) gegen ein Session-Access-Token.
+    func oauthCallback(url: String, state: String, codeVerifier: String) async throws -> String {
+        try await Self.oauthCallback(
+            baseURL: baseURL,
+            url: url,
+            state: state,
+            codeVerifier: codeVerifier,
+            sessionConfiguration: sessionConfiguration
+        )
+    }
+
+    /// Schließt einen ``OAuthAttempt`` mit geprüfter Redirect-URL ab und liefert das Session-Access-Token.
+    func oauthCallback(redirect: URL, attempt: OAuthAttempt) async throws -> String {
+        try await OAuthFlow.callback(
+            baseURL: baseURL,
+            redirect: redirect,
+            attempt: attempt,
+            sessionConfiguration: sessionConfiguration
+        ).accessToken
+    }
+
+    /// Pre-Login-Callback gegen eine beliebige Server-URL über `URLSession.mitSichererWeiterleitung`.
+    static func oauthCallback(
+        baseURL: URL,
+        url: String,
+        state: String,
+        codeVerifier: String,
+        sessionConfiguration: URLSessionConfiguration = .default
+    ) async throws -> String {
+        struct CallbackBody: Encodable {
+            let url: String
+            let state: String
+            let codeVerifier: String
+        }
+
+        let endpoint = baseURL.appending(path: "api/oauth/callback")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(
+            CallbackBody(url: url, state: state, codeVerifier: codeVerifier)
+        )
+
+        let einweg = URLSession.mitSichererWeiterleitung(sessionConfiguration)
+        defer { einweg.finishTasksAndInvalidate() }
+        let (data, response) = try await Self.performData(for: request, using: einweg, retryClass: .onlyUnsent)
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.httpError(http.statusCode)
+        }
+        return try JSONDecoder().decode(LoginResponse.self, from: data).accessToken
+    }
+
+    // MARK: - Shared Links
+
+    /// Lädt alle vom aktuellen Benutzer angelegten Shared Links (`GET /api/shared-links`).
+    func getSharedLinks() async throws -> [SharedLinkInfo] {
+        let url = baseURL.appending(path: "api/shared-links")
+        let request = makeRequest(url: url)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.httpError(http.statusCode)
+        }
+        return try jsonDecoder.decode([SharedLinkInfo].self, from: data)
+    }
+
+    /// Erzeugt einen neuen Shared Link für ausgewählte Assets (`POST /api/shared-links`).
+    func createSharedLink(
+        assetIds: [String],
+        description: String? = nil,
+        showMetadata: Bool = true,
+        allowDownload: Bool = true
+    ) async throws -> SharedLinkInfo {
+        struct Body: Encodable {
+            let type: String
+            let assetIds: [String]
+            let description: String?
+            let showMetadata: Bool
+            let allowDownload: Bool
+        }
+        let url = baseURL.appending(path: "api/shared-links")
+        var request = makeRequest(url: url, method: "POST", contentType: "application/json")
+        request.httpBody = try jsonEncoder.encode(
+            Body(
+                type: "INDIVIDUAL",
+                assetIds: assetIds,
+                description: description,
+                showMetadata: showMetadata,
+                allowDownload: allowDownload
+            )
+        )
+        let (data, response) = try await performData(for: request, retryClass: .onlyUnsent)
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.httpError(http.statusCode)
+        }
+        return try jsonDecoder.decode(SharedLinkInfo.self, from: data)
+    }
+
+    /// Fügt weitere Assets zu einem bestehenden Shared Link hinzu (`PUT /api/shared-links/{id}/assets`).
+    func addAssetsToSharedLink(linkId: String, assetIds: [String]) async throws {
+        struct Body: Encodable {
+            let assetIds: [String]
+        }
+        struct ItemResult: Decodable {
+            let assetId: String
+            let success: Bool
+            let error: String?
+        }
+
+        let url = baseURL.appending(path: "api/shared-links/\(linkId)/assets")
+        var request = makeRequest(url: url, method: "PUT", contentType: "application/json")
+        request.httpBody = try jsonEncoder.encode(Body(assetIds: assetIds))
+
+        let (data, response) = try await performData(for: request, retryClass: .freely)
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.httpError(http.statusCode)
+        }
+        if !data.isEmpty, let results = try? jsonDecoder.decode([ItemResult].self, from: data) {
+            let failures = results.filter { !$0.success && $0.error != "duplicate" }
+            if !failures.isEmpty {
+                throw APIError.operationFailed("\(failures.count) assets could not be added to the shared link.")
+            }
+        }
+    }
+}
+
+// MARK: - Data Models: Shared Links
+
+struct SharedLinkInfo: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let key: String
+    let type: String
+    var description: String?
+    var slug: String?
+    var createdAt: String?
+    var expiresAt: String?
+    var allowDownload: Bool?
+    var allowUpload: Bool?
+    var showMetadata: Bool?
+    var password: String?
+    var userId: String?
+    var assets: [Asset]
+    var album: Album?
+
+    init(
+        id: String,
+        key: String,
+        type: String,
+        description: String? = nil,
+        slug: String? = nil,
+        createdAt: String? = nil,
+        expiresAt: String? = nil,
+        allowDownload: Bool? = nil,
+        allowUpload: Bool? = nil,
+        showMetadata: Bool? = nil,
+        password: String? = nil,
+        userId: String? = nil,
+        assets: [Asset] = [],
+        album: Album? = nil
+    ) {
+        self.id = id
+        self.key = key
+        self.type = type
+        self.description = description
+        self.slug = slug
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.allowDownload = allowDownload
+        self.allowUpload = allowUpload
+        self.showMetadata = showMetadata
+        self.password = password
+        self.userId = userId
+        self.assets = assets
+        self.album = album
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        key = try container.decode(String.self, forKey: .key)
+        type = try container.decode(String.self, forKey: .type)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        slug = try container.decodeIfPresent(String.self, forKey: .slug)
+        createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
+        expiresAt = try container.decodeIfPresent(String.self, forKey: .expiresAt)
+        allowDownload = try container.decodeIfPresent(Bool.self, forKey: .allowDownload)
+        allowUpload = try container.decodeIfPresent(Bool.self, forKey: .allowUpload)
+        showMetadata = try container.decodeIfPresent(Bool.self, forKey: .showMetadata)
+        password = try container.decodeIfPresent(String.self, forKey: .password)
+        userId = try container.decodeIfPresent(String.self, forKey: .userId)
+        assets = try container.decodeIfPresent([Asset].self, forKey: .assets) ?? []
+        album = try container.decodeIfPresent(Album.self, forKey: .album)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, key, type, description, slug, createdAt, expiresAt
+        case allowDownload, allowUpload, showMetadata, password, userId, assets, album
     }
 }
 
@@ -2524,4 +3046,47 @@ struct LoginResponse: Decodable {
     let userId: String?
     let userEmail: String?
     let name: String?
+}
+
+/// Gedrosselter `URLSessionDownloadDelegate` für Live-Fortschritt beim Streamen
+/// großer Originale auf die Platte.
+private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let onProgress: @Sendable (Int64, Int64) -> Void
+    private let lock = NSLock()
+    private var lastEmitTime: CFAbsoluteTime = 0
+
+    init(onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        let now = CFAbsoluteTimeGetCurrent()
+        let isDone = totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite
+        lock.lock()
+        let shouldEmit: Bool
+        if isDone || (now - lastEmitTime) >= 0.1 {
+            lastEmitTime = now
+            shouldEmit = true
+        } else {
+            shouldEmit = false
+        }
+        lock.unlock()
+        if shouldEmit {
+            onProgress(totalBytesWritten, totalBytesExpectedToWrite)
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        // Wird von `async download(for:delegate:)` direkt verarbeitet.
+    }
 }

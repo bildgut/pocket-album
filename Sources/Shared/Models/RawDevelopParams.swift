@@ -62,6 +62,9 @@ struct RawDevelopParams: Codable, Hashable, Sendable {
     var lookID: String?
     var lookStaerke: Double = 1   // 0…1
 
+    // Stufe 3: Optische & analoge Dunkelkammer-Effekte (Halation, Pro-Mist, Edge Burn, Light Leak, Mittelton-Korn)
+    var opticalEffects: OpticalEffectsParams = .identity
+
     /// Welche Rechnung die Lebendigkeit nutzt, siehe `FarbModell`. Neue Werte rechnen mit dem
     /// aktuellen Modell; ein JSON ohne den Schlüssel stammt aus der `CIVibrance`-Zeit (0).
     /// Tut die Lebendigkeit nichts (Regler und Dunst auf 0), gibt es nichts zu bewahren —
@@ -102,7 +105,8 @@ struct RawDevelopParams: Codable, Hashable, Sendable {
         toneCurve: ToneCurve = .identity,
         splitToning: SplitToning = .identity,
         lookID: String? = nil,
-        lookStaerke: Double = 1
+        lookStaerke: Double = 1,
+        opticalEffects: OpticalEffectsParams = .identity
     ) {
         self.temperature = temperature
         self.tint = tint
@@ -128,6 +132,7 @@ struct RawDevelopParams: Codable, Hashable, Sendable {
         self.splitToning = splitToning
         self.lookID = lookID
         self.lookStaerke = lookStaerke
+        self.opticalEffects = opticalEffects
     }
 
     // MARK: - Vorwärtskompatibles Decoding + v1→v2-Migration
@@ -137,7 +142,7 @@ struct RawDevelopParams: Codable, Hashable, Sendable {
         case temperature, tint, exposure, luminanceNR, colorNR, sharpness, lensCorrection
         case highlights, shadows, whites, blacks, contrast, saturation, vibrance
         case clarity, texture, dehaze, vignette, grain, hsl, toneCurve, splitToning
-        case lookID, lookStaerke, farbModell
+        case lookID, lookStaerke, opticalEffects, farbModell
     }
 
     /// Nur beim Lesen von v1-JSON relevant; v2 schreibt diese Keys nicht mehr.
@@ -194,6 +199,7 @@ struct RawDevelopParams: Codable, Hashable, Sendable {
         splitToning = try container.decodeIfPresent(SplitToning.self, forKey: .splitToning) ?? .identity
         lookID   = try container.decodeIfPresent(String.self, forKey: .lookID)
         lookStaerke = try container.decodeIfPresent(Double.self, forKey: .lookStaerke) ?? 1
+        opticalEffects = try container.decodeIfPresent(OpticalEffectsParams.self, forKey: .opticalEffects) ?? .identity
         farbModell = try container.decodeIfPresent(Int.self, forKey: .farbModell) ?? 0
         normalisiereFarbModell()
     }
@@ -229,6 +235,9 @@ struct RawDevelopParams: Codable, Hashable, Sendable {
         }
         try container.encodeIfPresent(lookID, forKey: .lookID)
         try container.encode(lookStaerke, forKey: .lookStaerke)
+        if !opticalEffects.isIdentity {
+            try container.encode(opticalEffects, forKey: .opticalEffects)
+        }
         try container.encode(farbModell, forKey: .farbModell)
     }
 

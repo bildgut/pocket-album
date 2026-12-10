@@ -2,6 +2,40 @@ import Foundation
 import SwiftData
 import os
 
+/// Koordiniert laufende Downloads je `(assetId, fassung)`, damit parallele Anfragen
+/// für dasselbe Asset keinen doppelten Transfer auslösen, ohne verschiedene
+/// Assets zu serialisieren.
+private actor DownloadFlightRegistry {
+    static let shared = DownloadFlightRegistry()
+
+    private struct Entry {
+        let token: UUID
+        let task: Task<String, Error>
+    }
+
+    private var inFlight: [String: Entry] = [:]
+
+    func run(
+        key: String,
+        operation: @Sendable @escaping () async throws -> String
+    ) async throws -> String {
+        if let existing = inFlight[key] {
+            return try await existing.task.value
+        }
+        let token = UUID()
+        let task = Task {
+            try await operation()
+        }
+        inFlight[key] = Entry(token: token, task: task)
+        defer {
+            if inFlight[key]?.token == token {
+                inFlight.removeValue(forKey: key)
+            }
+        }
+        return try await task.value
+    }
+}
+
 /// Manages local caching of original asset files.
 /// Files are stored under ~/Library/Application Support/ImmichMac/OriginalCache/YYYY-MM/assetId.ext
 actor LocalFileCacheManager {
@@ -94,37 +128,43 @@ actor LocalFileCacheManager {
         if let existing = existingCachedPath(assetId: assetId, monthKey: monthKey, fassung: .original) {
             return existing
         }
-        let dirURL = cacheDirectory.appending(path: monthKey, directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let flightKey = "\(assetId):\(OfflineFassung.original.rawValue)"
+        return try await DownloadFlightRegistry.shared.run(key: flightKey) {
+            if let existing = existingCachedPath(assetId: assetId, monthKey: monthKey, fassung: .original) {
+                return existing
+            }
+            let dirURL = cacheDirectory.appending(path: monthKey, directoryHint: .isDirectory)
+            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
-        // Erst unter .tmp streamen (kein Puffern im Speicher), dann auf die echte
-        // Endung umbenennen — die steht erst in der Content-Disposition der Antwort.
-        let tempDest = dirURL.appending(path: "\(assetId).tmp")
-        let filename: String
-        do {
-            filename = try await apiClient.downloadOriginalToFile(
-                assetId: assetId,
-                destinationURL: tempDest
-            )
-        } catch {
-            // Ein abgebrochener Download ließ seine .tmp sonst für immer liegen — bis
-            // September 2026 hatten sich so 1 774 Dateien mit 15 GB angesammelt.
-            try? FileManager.default.removeItem(at: tempDest)
-            throw error
+            // Erst unter eindeutiger UUID-.tmp streamen (kein Puffern im Speicher, keine Temp-Kollision),
+            // dann auf die echte Endung umbenennen — die steht erst in der Content-Disposition der Antwort.
+            let tempDest = dirURL.appending(path: "\(assetId).\(UUID().uuidString).tmp")
+            let filename: String
+            do {
+                filename = try await apiClient.downloadOriginalToFile(
+                    assetId: assetId,
+                    destinationURL: tempDest
+                )
+            } catch {
+                // Ein abgebrochener Download ließ seine .tmp sonst für immer liegen.
+                try? FileManager.default.removeItem(at: tempDest)
+                throw error
+            }
+
+            let fileExt = (filename as NSString).pathExtension
+            let finalName = fileExt.isEmpty ? assetId : "\(assetId).\(fileExt)"
+            let finalURL = dirURL.appending(path: finalName)
+            if tempDest.path != finalURL.path {
+                // moveItem überschreibt nicht. Liegt am Ziel noch eine Datei — etwa weil ein
+                // Store-Reset die localFilePath-Referenzen verloren hat, die Dateien im
+                // OriginalCache aber überlebt haben — schlüge der Move sonst fehl.
+                try? FileManager.default.removeItem(at: finalURL)
+                try FileManager.default.moveItem(at: tempDest, to: finalURL)
+            }
+            removeTempFiles(for: assetId, fassung: .original, in: dirURL)
+
+            return "\(monthKey)/\(finalName)"
         }
-
-        let fileExt = (filename as NSString).pathExtension
-        let finalName = fileExt.isEmpty ? assetId : "\(assetId).\(fileExt)"
-        let finalURL = dirURL.appending(path: finalName)
-        if tempDest.path != finalURL.path {
-            // moveItem überschreibt nicht. Liegt am Ziel noch eine Datei — etwa weil ein
-            // Store-Reset die localFilePath-Referenzen verloren hat, die Dateien im
-            // OriginalCache aber überlebt haben — schlüge der Move sonst fehl.
-            try? FileManager.default.removeItem(at: finalURL)
-            try FileManager.default.moveItem(at: tempDest, to: finalURL)
-        }
-
-        return "\(monthKey)/\(finalName)"
     }
 
     /// Lädt die gewünschte Fassung in den Offline-Speicher. Das Original geht den
@@ -146,35 +186,57 @@ actor LocalFileCacheManager {
         if fassung == .original {
             return try await downloadOriginalToCache(assetId: assetId, monthKey: monthKey, apiClient: apiClient)
         }
-        let dirURL = cacheDirectory.appending(path: monthKey, directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-
-        let tempDest = dirURL.appending(path: "\(assetId).\(fassung.rawValue).tmp")
-        let quelle = fassung == .vorschau
-            ? apiClient.thumbnailURL(assetId: assetId, size: .preview)
-            : apiClient.playbackURL(assetId: assetId)
-        let contentType: String?
-        do {
-            contentType = try await apiClient.downloadToFile(url: quelle, destinationURL: tempDest, metrik: metrik)
-        } catch {
-            try? FileManager.default.removeItem(at: tempDest)
-            // Ohne Vorschau am Server (404, etwa wenn er sie beim Import nicht erzeugen
-            // konnte) das Original nehmen — es erfüllt jede kleinere Fassung
-            // (``existingCachedPath``). Vier Favoriten fehlten sonst bei jedem Lauf
-            // erneut (Gerätebefund 26.10.2026).
-            if Self.originalStattVorschau(fassung: fassung, fehler: error) {
-                AppLogger.cache.info("Vorschau von \(assetId, privacy: .public) fehlt am Server (404) — lade Original")
-                return try await downloadOriginalToCache(assetId: assetId, monthKey: monthKey, apiClient: apiClient)
+        let flightKey = "\(assetId):\(fassung.rawValue)"
+        return try await DownloadFlightRegistry.shared.run(key: flightKey) {
+            if let existing = existingCachedPath(assetId: assetId, monthKey: monthKey, fassung: fassung) {
+                return existing
             }
-            throw error
-        }
+            let dirURL = cacheDirectory.appending(path: monthKey, directoryHint: .isDirectory)
+            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
-        let endung = fassung == .klein ? "mp4" : OfflineFassung.endung(contentType: contentType)
-        let finalName = fassung.dateiname(assetId: assetId, endung: endung)
-        let finalURL = dirURL.appending(path: finalName)
-        try? FileManager.default.removeItem(at: finalURL)
-        try FileManager.default.moveItem(at: tempDest, to: finalURL)
-        return "\(monthKey)/\(finalName)"
+            let tempDest = dirURL.appending(path: "\(assetId).\(UUID().uuidString).\(fassung.rawValue).tmp")
+            let quelle = fassung == .vorschau
+                ? apiClient.thumbnailURL(assetId: assetId, size: .preview)
+                : apiClient.playbackURL(assetId: assetId)
+            let contentType: String?
+            do {
+                contentType = try await apiClient.downloadToFile(url: quelle, destinationURL: tempDest, metrik: metrik)
+            } catch {
+                try? FileManager.default.removeItem(at: tempDest)
+                // Ohne Vorschau am Server (404, etwa wenn er sie beim Import nicht erzeugen
+                // konnte) das Original nehmen — es erfüllt jede kleinere Fassung
+                // (``existingCachedPath``). Vier Favoriten fehlten sonst bei jedem Lauf
+                // erneut (Gerätebefund 26.10.2026).
+                if Self.originalStattVorschau(fassung: fassung, fehler: error) {
+                    AppLogger.cache.info("Vorschau von \(assetId, privacy: .public) fehlt am Server (404) — lade Original")
+                    return try await downloadOriginalToCache(assetId: assetId, monthKey: monthKey, apiClient: apiClient)
+                }
+                throw error
+            }
+
+            let endung = fassung == .klein ? "mp4" : OfflineFassung.endung(contentType: contentType)
+            let finalName = fassung.dateiname(assetId: assetId, endung: endung)
+            let finalURL = dirURL.appending(path: finalName)
+            try? FileManager.default.removeItem(at: finalURL)
+            try FileManager.default.moveItem(at: tempDest, to: finalURL)
+            removeTempFiles(for: assetId, fassung: fassung, in: dirURL)
+            return "\(monthKey)/\(finalName)"
+        }
+    }
+
+    private nonisolated static func removeTempFiles(
+        for assetId: String,
+        fassung: OfflineFassung,
+        in dirURL: URL
+    ) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil) else { return }
+        for file in files
+        where file.pathExtension == "tmp"
+            && OfflineFassung.gehoert(dateiname: file.lastPathComponent, zu: assetId)
+            && OfflineFassung.aus(pfad: file.lastPathComponent) == fassung {
+            try? fm.removeItem(at: file)
+        }
     }
 
     // MARK: - Public API
@@ -217,59 +279,65 @@ actor LocalFileCacheManager {
         descriptor.fetchLimit = 1
         guard let asset = try? bgContext.fetch(descriptor).first else { return }
 
-        await downloadIfNeeded(
-            asset: asset,
-            apiClient: apiClient,
-            modelContext: bgContext,
-            cacheDays: cacheDays,
-            forceBypassWindow: forceBypassWindow
-        )
-    }
-
-    /// Der eigentliche Ablauf. `private`, weil `asset` und `modelContext` beide aus einem
-    /// **im Aktor** angelegten Kontext stammen müssen — von außen ist das nicht zu
-    /// garantieren, und genau daran hing das Datenrennen.
-    private func downloadIfNeeded(
-        asset: CachedAsset,
-        apiClient: ImmichAPIClient,
-        modelContext: ModelContext,
-        cacheDays: Int,
-        forceBypassWindow: Bool
-    ) async {
-        guard forceBypassWindow || cacheDays > 0 else { return }
-        guard asset.localFilePath == nil else { return }  // Already cached
+        guard !asset.isTrashed, asset.localFilePath == nil else { return }
         guard forceBypassWindow || isWithinWindow(asset: asset, cacheDays: cacheDays) else { return }
-        // Skip videos longer than 5 minutes by default, unless forced
-        if !forceBypassWindow && asset.isVideo, let durationStr = asset.duration, let durationSecs = parseDurationSeconds(durationStr), durationSecs > 300 {
+        if !forceBypassWindow && asset.isVideo,
+           let durationStr = asset.duration,
+           let durationSecs = parseDurationSeconds(durationStr),
+           durationSecs > 300 {
             AppLogger.cache.debug("LocalFileCacheManager: skipping long video \(asset.assetId) (\(durationSecs)s)")
             return
         }
-        // Ebenso sehr große Dateien: Ein einzelnes Video belegte fast 2 GB. Die Länge
-        // allein fängt das nicht — ein 4K-Video mit 4 Minuten liegt schon darüber.
         if !forceBypassWindow, let bytes = asset.fileSizeInByte, Int64(bytes) > Self.maxWindowFileBytes {
             AppLogger.cache.debug("LocalFileCacheManager: skipping large file \(asset.assetId) (\(bytes) bytes)")
             return
         }
 
-        AppLogger.cache.debug("LocalFileCacheManager: downloading \(asset.assetId)")
+        let targetAssetId = asset.assetId
+        let targetMonthKey = asset.monthKey
+        AppLogger.cache.debug("LocalFileCacheManager: downloading \(targetAssetId)")
 
         do {
             // Scheitert der Download oder das Umbenennen, darf kein localFilePath gesetzt
             // werden: der Guard oben würde ihn sonst nie wiederholen.
             let relativePath = try await Self.downloadOriginalToCache(
-                assetId: asset.assetId,
-                monthKey: asset.monthKey,
+                assetId: targetAssetId,
+                monthKey: targetMonthKey,
                 apiClient: apiClient
             )
 
-            // Persist relative path in SwiftData
-            asset.localFilePath = relativePath
-            try? modelContext.save()
+            // Zustand nach dem `await` im frischen Kontext neu prüfen (Actor-Reentrancy-Schutz):
+            // Das Asset könnte während des Downloads gelöscht, geleert oder bereits gepflegt worden sein.
+            let freshContext = ModelContext(container)
+            freshContext.autosaveEnabled = false
+            var freshDescriptor = FetchDescriptor<CachedAsset>(
+                predicate: #Predicate<CachedAsset> { $0.assetId == targetAssetId }
+            )
+            freshDescriptor.fetchLimit = 1
+            guard let freshAsset = try? freshContext.fetch(freshDescriptor).first, !freshAsset.isTrashed else {
+                let pinned = OfflinePinStore.allPinnedAssetIds(in: freshContext)
+                if !pinned.contains(targetAssetId) {
+                    removeFileForAssetId(targetAssetId)
+                }
+                return
+            }
 
-            AppLogger.cache.info("LocalFileCacheManager: cached \(asset.assetId) → \(relativePath)")
+            if freshAsset.localFilePath == nil {
+                freshAsset.localFilePath = relativePath
+                try? freshContext.save()
+                AppLogger.cache.info("LocalFileCacheManager: cached \(targetAssetId) → \(relativePath)")
+            }
         } catch {
-            AppLogger.cache.error("LocalFileCacheManager: download failed for \(asset.assetId): \(error)")
+            AppLogger.cache.error("LocalFileCacheManager: download failed for \(targetAssetId): \(error)")
         }
+    }
+
+    private static let isoLock = NSLock()
+    private static let sharedISOFormatter = ISO8601DateFormatter()
+
+    private static func isoString(from date: Date) -> String {
+        isoLock.lock(); defer { isoLock.unlock() }
+        return sharedISOFormatter.string(from: date)
     }
 
     /// Download all pending assets within the cache window (background pass after sync).
@@ -284,7 +352,7 @@ actor LocalFileCacheManager {
         bgContext.autosaveEnabled = false
 
         let cutoff = Calendar.current.date(byAdding: .day, value: -cacheDays, to: Date()) ?? Date()
-        let cutoffStr = ISO8601DateFormatter().string(from: cutoff)
+        let cutoffStr = Self.isoString(from: cutoff)
 
         let descriptor = FetchDescriptor<CachedAsset>(
             predicate: #Predicate<CachedAsset> {
@@ -296,13 +364,19 @@ actor LocalFileCacheManager {
         )
 
         guard let pending = try? bgContext.fetch(descriptor), !pending.isEmpty else { return }
+        let pendingIds = pending.map(\.assetId)
 
-        AppLogger.cache.info("LocalFileCacheManager: \(pending.count) assets to download in background")
+        AppLogger.cache.info("LocalFileCacheManager: \(pendingIds.count) assets to download in background")
 
-        for asset in pending {
+        for assetId in pendingIds {
             guard !Task.isCancelled else { break }
-            await downloadIfNeeded(asset: asset, apiClient: apiClient, modelContext: bgContext,
-                                   cacheDays: cacheDays, forceBypassWindow: false)
+            await downloadIfNeeded(
+                assetId: assetId,
+                container: container,
+                apiClient: apiClient,
+                cacheDays: cacheDays,
+                forceBypassWindow: false
+            )
             // Small pause between downloads to stay low-priority
             try? await Task.sleep(for: .milliseconds(100))
         }
@@ -315,16 +389,10 @@ actor LocalFileCacheManager {
         bgContext.autosaveEnabled = false
 
         for id in ids {
-            // Find and delete file on disk
             removeFileForAssetId(id)
-
-            // Clear localFilePath in SwiftData
-            let predicate = #Predicate<CachedAsset> { $0.assetId == id }
-            var descriptor = FetchDescriptor(predicate: predicate)
-            descriptor.fetchLimit = 1
-            if let cached = try? bgContext.fetch(descriptor).first {
-                cached.localFilePath = nil
-            }
+        }
+        for cached in OfflineDownloadManager.fetchCachedAssets(ids: ids, in: bgContext) {
+            cached.localFilePath = nil
         }
         try? bgContext.save()
         AppLogger.cache.info("LocalFileCacheManager: evicted \(ids.count) assets")
@@ -338,7 +406,7 @@ actor LocalFileCacheManager {
         bgContext.autosaveEnabled = false
 
         let cutoff = Calendar.current.date(byAdding: .day, value: -cacheDays, to: Date()) ?? Date()
-        let cutoffStr = ISO8601DateFormatter().string(from: cutoff)
+        let cutoffStr = Self.isoString(from: cutoff)
 
         // Alle Asset-IDs, die ein Offline-Vermerk hält — Alben und Smart Alben gemeinsam.
         // Sie dürfen nie weggeräumt werden, auch nicht außerhalb des Zeitfensters, sonst

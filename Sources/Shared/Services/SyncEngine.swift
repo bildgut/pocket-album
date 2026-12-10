@@ -40,6 +40,7 @@ actor SyncCoordinator {
     typealias StateProvider = @Sendable () async -> SyncCoordinatorState
 
     private let policy: CacheFreshnessPolicy
+    private let minWaitInterval: TimeInterval
     private let runSync: SyncRunner
     private let readState: StateProvider
 
@@ -55,10 +56,12 @@ actor SyncCoordinator {
 
     init(
         policy: CacheFreshnessPolicy = .balanced,
+        minWaitInterval: TimeInterval = 5,
         runSync: @escaping SyncRunner,
         readState: @escaping StateProvider
     ) {
         self.policy = policy
+        self.minWaitInterval = max(0.01, minWaitInterval)
         self.runSync = runSync
         self.readState = readState
     }
@@ -171,7 +174,7 @@ actor SyncCoordinator {
             let base = nextInterval()
             let jitter = base * policy.jitterRatio
             let delta = Double.random(in: -jitter...jitter)
-            let wait = max(5, base + delta)
+            let wait = max(minWaitInterval, base + delta)
 
             // Sleep for `wait` seconds OR until an out-of-band event wakes us early.
             let wokenEarly = await sleepUntilWakeOrTimeout(seconds: wait)
@@ -296,14 +299,13 @@ final class SyncEngine {
         return "Synchronisation wird vorbereitet…"
     }
 
-    /// Last successful sync timestamp — read from SwiftData on demand
-    var lastSyncDate: Date? {
-        let descriptor = FetchDescriptor<SyncState>()
-        return try? modelContext.fetch(descriptor).first?.lastSyncTimestamp
-    }
+    /// Last successful sync timestamp — cached `@Observable` property updated whenever SyncState changes
+    private(set) var lastSyncDate: Date?
 
     private let apiClient: ImmichAPIClient
     private let modelContext: ModelContext
+    private let gridIndex: GridIndexStore
+    private let albumMembership: AlbumMembershipStore
     /// Optional stream client — uses session token auth for efficient sync
     private var syncStreamClient: SyncStreamClient?
     private var currentSessionToken: String?
@@ -331,14 +333,24 @@ final class SyncEngine {
         return now.timeIntervalSince(last) >= idleAuxiliaryCooldown
     }
 
-    init(apiClient: ImmichAPIClient, modelContext: ModelContext, sessionToken: String? = nil) {
+    init(
+        apiClient: ImmichAPIClient,
+        modelContext: ModelContext,
+        sessionToken: String? = nil,
+        gridIndex: GridIndexStore = .shared,
+        albumMembership: AlbumMembershipStore = .shared
+    ) {
         self.apiClient = apiClient
         self.modelContext = modelContext
+        self.gridIndex = gridIndex
+        self.albumMembership = albumMembership
         self.currentSessionToken = sessionToken
+        self.lastSyncDate = (try? modelContext.fetch(FetchDescriptor<SyncState>()).first)?.lastSyncTimestamp
         if let sessionToken {
             self.syncStreamClient = SyncStreamClient(
                 baseURL: apiClient.baseURL,
-                sessionToken: sessionToken
+                sessionToken: sessionToken,
+                sessionConfiguration: apiClient.sessionConfiguration
             )
             AppLogger.sync.info("Sync Stream client initialized (session auth available)")
         } else {
@@ -355,7 +367,11 @@ final class SyncEngine {
         guard sessionToken != currentSessionToken else { return }
         currentSessionToken = sessionToken
         if let sessionToken {
-            syncStreamClient = SyncStreamClient(baseURL: apiClient.baseURL, sessionToken: sessionToken)
+            syncStreamClient = SyncStreamClient(
+                baseURL: apiClient.baseURL,
+                sessionToken: sessionToken,
+                sessionConfiguration: apiClient.sessionConfiguration
+            )
         } else {
             syncStreamClient = nil
         }
@@ -406,6 +422,8 @@ final class SyncEngine {
         guard !isSyncing else {
             return SyncRunResult(changedCount: 0, transport: currentTransport)
         }
+        isSyncing = true
+        defer { isSyncing = false }
 
         let start = Date()
         let syncState = fetchOrCreateSyncState()
@@ -419,10 +437,11 @@ final class SyncEngine {
         // „leer", und der Unterschied entscheidet hier über einen Komplett-Neuabgleich.
         if !hasCheckedStoreReset {
             let container = modelContext.container
+            let gridIndex = self.gridIndex
             let (cachedCount, gridCount) = await Task.detached(priority: .utility) {
                 let bg = ModelContext(container)
                 let cached = try? bg.fetchCount(FetchDescriptor<CachedAsset>())
-                let grid = GridIndexStore.shared.totalAssetCount()
+                let grid = gridIndex.totalAssetCount()
                 return (cached, grid)
             }.value
             let storeWasReset = Self.storeLooksReset(
@@ -528,8 +547,9 @@ final class SyncEngine {
                 let items = assetPage.items ?? []
                 if items.isEmpty { break }
 
-                // Batch insert into SwiftData
+                // Batch insert into SwiftData & keep grid index in sync off-@MainActor.
                 let container = modelContext.container
+                let gridIndex = self.gridIndex
                 try await Task.detached(priority: .userInitiated) {
                     let bgContext = ModelContext(container)
                     bgContext.autosaveEnabled = false
@@ -538,11 +558,8 @@ final class SyncEngine {
                         bgContext.insert(cached)
                     }
                     try bgContext.save()
+                    gridIndex.upsertFromExifFetch(items)
                 }.value
-
-                // Keep grid index in sync. `searchAssets(page:size:)` fragt mit
-                // `withExif: true` — die Zeilen sind damit geprüft, nicht bloß da.
-                GridIndexStore.shared.upsertFromExifFetch(items)
 
                 // Rollback clears tracked objects after save — prevents progressive slowdown
                 modelContext.rollback()
@@ -589,7 +606,9 @@ final class SyncEngine {
             try await sharedTask.value
 
             syncState.isInitialSyncComplete = true
-            syncState.lastSyncTimestamp = Self.nextCheckpoint(runStartedAt: startTime)
+            let checkpoint = Self.nextCheckpoint(runStartedAt: startTime)
+            syncState.lastSyncTimestamp = checkpoint
+            self.lastSyncDate = checkpoint
             syncState.totalAssetCount = totalSynced
             syncState.lastSyncDuration = Date().timeIntervalSince(startTime)
             syncState.syncTransport = .initial
@@ -602,14 +621,12 @@ final class SyncEngine {
             syncProgress = 1.0
             currentTransport = .initial
             AppLogger.sync.info("Initial sync complete: \(totalSynced) assets in \(String(format: "%.1f", syncState.lastSyncDuration))s")
-            isSyncing = false
             return SyncRunResult(changedCount: totalSynced, transport: .initial)
 
         } catch {
             syncError = "Sync failed: \(error.localizedDescription)"
             syncStatus = "Sync error"
             AppLogger.sync.error("Initial sync error: \(error)")
-            isSyncing = false
             return SyncRunResult(changedCount: 0, transport: .none)
         }
     }
@@ -653,37 +670,39 @@ final class SyncEngine {
                 // Notification-Sturm auslösen. Checksums stecken ausschließlich
                 // in AssetV2-Zeilen, der Delete-Checkpoint bringt für den
                 // Backfill nichts.
-                if GridIndexStore.shared.isChecksumBackfillPending() {
-                    switch GridIndexStore.shared.checksumColumnComplete() {
+                let gridIndex = self.gridIndex
+                let checksumBackfill = await Task.detached(priority: .utility) { () -> Bool? in
+                    guard gridIndex.isChecksumBackfillPending() else { return nil }
+                    return gridIndex.checksumColumnComplete()
+                }.value
+                if let checksumComplete = checksumBackfill {
+                    switch checksumComplete {
                     case true:
-                        // Deckt zwei Fälle ab: Frischinstallationen, deren initialer
-                        // Polling-Sync die Spalte längst gefüllt hat, bevor die Marke
-                        // je geprüft wird; und einen schon erfolgreichen Teil-Replay,
-                        // nach dem die Marke aus irgendeinem Grund noch stand. Der
-                        // Backfill terminiert sich damit selbst statt bei jedem
-                        // weiteren Sync erneut zu versuchen.
-                        GridIndexStore.shared.clearChecksumBackfillPending()
+                        await Task.detached(priority: .utility) {
+                            gridIndex.clearChecksumBackfillPending()
+                        }.value
                         AppLogger.sync.info("Checksum-Backfill: Spalte bereits vollständig — kein Replay nötig")
                     case false:
-                        // false deckt auch die leere Tabelle ab (Neuaufbau aus
-                        // SwiftData läuft evtl. gerade im Hintergrund) — dort darf
-                        // die Marke nicht fallen, siehe `checksumColumnComplete`.
                         var deleteAcksSucceeded = false
                         do {
                             try await streamClient.deleteAcks(types: ["AssetV2"])
                             deleteAcksSucceeded = true
                             AppLogger.sync.info("Checksum-Backfill: Checkpoint zurückgesetzt, Replay startet")
                         } catch SyncStreamError.ackFailed(404), SyncStreamError.ackFailed(405) {
-                            // Server kennt DELETE /api/sync/ack nicht (ältere Immich-
-                            // Version) — ein Retry würde nie klappen. Marke fällt, die
-                            // Spalte füllt sich stattdessen lazy über den Polling-Pfad.
-                            GridIndexStore.shared.clearChecksumBackfillPending()
+                            await Task.detached(priority: .utility) {
+                                gridIndex.clearChecksumBackfillPending()
+                            }.value
                             AppLogger.sync.info("Server kennt DELETE /sync/ack nicht — Backfill entfällt, Spalte füllt sich über den Polling-Pfad")
                         } catch {
                             let fallbackReason = markFallbackReason(error: error, syncState: syncState)
-                            let attempts = GridIndexStore.shared.registerChecksumBackfillFailure()
+                            let attempts = await Task.detached(priority: .utility) {
+                                let count = gridIndex.registerChecksumBackfillFailure()
+                                if count >= GridIndexStore.checksumBackfillMaxAttempts {
+                                    gridIndex.clearChecksumBackfillPending()
+                                }
+                                return count
+                            }.value
                             if attempts >= GridIndexStore.checksumBackfillMaxAttempts {
-                                GridIndexStore.shared.clearChecksumBackfillPending()
                                 AppLogger.sync.warning("Checksum-Backfill: \(attempts). Fehlschlag beim Checkpoint-Reset (\(fallbackReason)) — Versuchsbudget aufgebraucht, Marke fällt: \(error)")
                             } else {
                                 AppLogger.sync.error("Checksum-Backfill: Checkpoint-Reset fehlgeschlagen (\(fallbackReason), Versuch \(attempts)/\(GridIndexStore.checksumBackfillMaxAttempts)) — nächster Sync versucht erneut: \(error)")
@@ -693,43 +712,36 @@ final class SyncEngine {
                         if deleteAcksSucceeded {
                             do {
                                 _ = try await performStreamDeltaSync(syncState: syncState, client: streamClient)
-                                GridIndexStore.shared.clearChecksumBackfillPending()
+                                await Task.detached(priority: .utility) {
+                                    gridIndex.clearChecksumBackfillPending()
+                                }.value
                                 AppLogger.sync.info("Checksum-Backfill abgeschlossen")
                             } catch {
-                                // Gleiche Klassifikation wie beim äußeren catch — greift
-                                // nur bei httpError/authRequired (401/403 stufen den
-                                // Transport herab), nicht bei ackFailed. Der Fehler
-                                // bleibt aber innerhalb des Hooks, kein Rethrow.
                                 let fallbackReason = markFallbackReason(error: error, syncState: syncState)
-                                let attempts = GridIndexStore.shared.registerChecksumBackfillFailure()
+                                let attempts = await Task.detached(priority: .utility) {
+                                    let count = gridIndex.registerChecksumBackfillFailure()
+                                    if count >= GridIndexStore.checksumBackfillMaxAttempts {
+                                        gridIndex.clearChecksumBackfillPending()
+                                    }
+                                    return count
+                                }.value
                                 if attempts >= GridIndexStore.checksumBackfillMaxAttempts {
-                                    GridIndexStore.shared.clearChecksumBackfillPending()
                                     AppLogger.sync.warning("Checksum-Backfill: \(attempts). Fehlschlag beim Replay (\(fallbackReason)) — Versuchsbudget aufgebraucht, Marke fällt: \(error)")
                                 } else {
                                     AppLogger.sync.error("Checksum-Backfill: Replay fehlgeschlagen (\(fallbackReason), Versuch \(attempts)/\(GridIndexStore.checksumBackfillMaxAttempts)) — nächster Sync versucht erneut: \(error)")
                                 }
                             }
                         }
-                    case nil:
-                        break  // Index nicht lesbar — nächster Sync fragt erneut.
                     }
                 }
 
-                // Einmaliger Nachlauf für die EXIF-Orientierung (Grid-Schema v10):
-                // Bis dahin dekodierte der Client `orientation` nicht, die Maße im
-                // Index sind deshalb die rohen Sensorwerte — bei 67 % der Fotos in der
-                // falschen Ausrichtung (gemessen an 60 Assets, siehe ExifOrientation).
-                // Der Checkpoint für AssetExifV1 wird einmal gelöscht, der Replay
-                // schreibt die Maße mit angewandter Orientierung neu.
-                //
-                // Nur der EXIF-Checkpoint: AssetV2-Zeilen tragen keine Maße, und ein
-                // AssetDeleteV1-Replay würde `changedIds` mit Tombstones fluten
-                // (gleiche Begründung wie beim Checksum-Nachlauf oben).
-                if GridIndexStore.shared.isOrientationBackfillPending() {
+                let orientationPending = await Task.detached(priority: .utility) {
+                    gridIndex.isOrientationBackfillPending()
+                }.value
+                if orientationPending {
                     await runOrientationBackfill(syncState: syncState, client: streamClient)
                 }
 
-                isSyncing = false
                 return result
             } catch {
                 let fallbackReason = markFallbackReason(error: error, syncState: syncState)
@@ -738,7 +750,6 @@ final class SyncEngine {
             }
         }
 
-        isSyncing = true
         syncError = nil
         syncStatus = "Checking for changes…"
         let startTime = Date()
@@ -763,7 +774,6 @@ final class SyncEngine {
                     try modelContext.save()
                     syncState.isInitialSyncComplete = false
                     try modelContext.save()
-                    isSyncing = false
                     return await performInitialSync(syncState: syncState)
                 }
             }
@@ -789,43 +799,41 @@ final class SyncEngine {
                 if items.isEmpty { break }
 
                 let container = modelContext.container
+                let gridIndex = self.gridIndex
                 let (pageProcessedCount, pageUpdatedIds) = try await Task.detached(priority: .userInitiated) {
                     let bgContext = ModelContext(container)
                     bgContext.autosaveEnabled = false
-                    
+
                     var count = 0
                     var ids = Set<String>()
-                    
-                    for asset in items {
-                        // Try to find existing cached asset
-                        let assetId = asset.id
-                        let predicate = #Predicate<CachedAsset> { $0.assetId == assetId }
-                        var descriptor = FetchDescriptor<CachedAsset>(predicate: predicate)
-                        descriptor.fetchLimit = 1
 
-                        if let existing = try bgContext.fetch(descriptor).first {
+                    let existingMatches = OfflineDownloadManager.fetchCachedAssets(
+                        ids: items.map(\.id),
+                        excludeTrashed: false,
+                        in: bgContext
+                    )
+                    var existingById = Dictionary(uniqueKeysWithValues: existingMatches.map { ($0.assetId, $0) })
+
+                    for asset in items {
+                        if let existing = existingById[asset.id] {
                             if existing.update(from: asset) {
-                                ids.insert(assetId)
+                                ids.insert(asset.id)
                             }
                         } else {
                             let cached = CachedAsset(from: asset)
                             bgContext.insert(cached)
-                            ids.insert(assetId)
+                            existingById[asset.id] = cached
+                            ids.insert(asset.id)
                         }
                         count += 1
                     }
                     try bgContext.save()
+                    gridIndex.upsertFromExifFetch(items)
                     return (count, ids)
                 }.value
-                
+
                 processedCount += pageProcessedCount
                 updatedIds.formUnion(pageUpdatedIds)
-
-                // Keep grid index in sync. Auch `searchAssets(updatedAfter:)` fragt mit
-                // `withExif: true`. Ohne den Vermerk hier bekäme der Polling-Transport
-                // nie einen — der Stream-Transport bekommt EXIF stattdessen direkt
-                // über `AssetExifsV1`.
-                GridIndexStore.shared.upsertFromExifFetch(assetPage.items ?? [])
 
                 if assetPage.nextPage == nil || assetPage.nextPage?.isEmpty == true {
                     break
@@ -869,31 +877,25 @@ final class SyncEngine {
                 )
                 AppLogger.sync.debug("Reconciling: server \(serverTotal), local \(actualLocalCount) (trigger=\(trigger.rawValue))")
 
-                // Fetch all server asset IDs (paginated to avoid huge single response)
-                var serverIds = Set<String>()
-                var idPage = 1
-                while true {
-                    let idResults = try await apiClient.searchAssets(page: idPage, size: 1000)
-                    let items = idResults.items ?? []
-                    if items.isEmpty { break }
-                    for asset in items {
-                        serverIds.insert(asset.id)
-                    }
-                    if idResults.nextPage == nil || idResults.nextPage?.isEmpty == true { break }
-                    idPage += 1
-                }
+                // Fetch all server asset IDs via lightweight ID-only projection (ohne EXIF).
+                var reconcileFilter = SearchFilter()
+                reconcileFilter.trashedAt = .isNull
+                let serverIds = Set(try await apiClient.searchAllAssetIds(filter: reconcileFilter))
 
                 // Partition local state against the sweep (off-main). The
                 // trashed set is the UNION of both stores — grid index and
                 // SwiftData have historically diverged, and a wrong flag in
                 // either one hides the asset from the timeline.
                 let container = modelContext.container
+                let gridIndex = self.gridIndex
                 let sweepIds = serverIds
                 let partition = try await Task.detached(priority: .userInitiated) {
                     let bgContext = ModelContext(container)
                     var nonTrashed = [String]()
-                    var trashed = Set(GridIndexStore.shared.allTrashedIds())
-                    for local in try bgContext.fetch(FetchDescriptor<CachedAsset>()) {
+                    var trashed = Set(gridIndex.allTrashedIds())
+                    var descriptor = FetchDescriptor<CachedAsset>()
+                    descriptor.propertiesToFetch = [\.assetId, \.isTrashed]
+                    for local in try bgContext.fetch(descriptor) {
                         if local.isTrashed {
                             trashed.insert(local.assetId)
                         } else if !trashed.contains(local.assetId) {
@@ -934,10 +936,17 @@ final class SyncEngine {
                 if !confirmedTrashIds.isEmpty || !partition.restoreIds.isEmpty {
                     let trashSet = Set(confirmedTrashIds)
                     let restoreSet = Set(partition.restoreIds)
+                    let targetIds = Array(trashSet.union(restoreSet))
+                    let trashIdsSnapshot = confirmedTrashIds
+                    let restoreIdsSnapshot = partition.restoreIds
                     try await Task.detached(priority: .userInitiated) {
                         let bgContext = ModelContext(container)
                         bgContext.autosaveEnabled = false
-                        for local in try bgContext.fetch(FetchDescriptor<CachedAsset>()) {
+                        for local in OfflineDownloadManager.fetchCachedAssets(
+                            ids: targetIds,
+                            excludeTrashed: false,
+                            in: bgContext
+                        ) {
                             if trashSet.contains(local.assetId) {
                                 local.isTrashed = true
                             } else if restoreSet.contains(local.assetId), local.isTrashed {
@@ -945,14 +954,13 @@ final class SyncEngine {
                             }
                         }
                         try bgContext.save()
+                        gridIndex.markTrashed(ids: trashIdsSnapshot)
+                        gridIndex.unmarkTrashed(ids: restoreIdsSnapshot)
                     }.value
 
                     deletedIds.append(contentsOf: confirmedTrashIds)
                     restoredIds.append(contentsOf: partition.restoreIds)
                     modelContext.rollback()
-                    // Keep grid index in sync
-                    GridIndexStore.shared.markTrashed(ids: confirmedTrashIds)
-                    GridIndexStore.shared.unmarkTrashed(ids: partition.restoreIds)
                     AppLogger.sync.info("Reconcile: trashed \(confirmedTrashIds.count), restored \(partition.restoreIds.count) wrongly-trashed, \(unverifiedCount) unverified (of \(partition.missingCandidates.count) sweep misses)")
                 }
                 // Ein gedeckelter oder unvollständig geprüfter Lauf darf sich nicht als
@@ -1035,9 +1043,15 @@ final class SyncEngine {
                     if !purgedTrashIds.isEmpty || !restoredFromPurge.isEmpty {
                         try modelContext.save()
                         modelContext.rollback()
-                        GridIndexStore.shared.delete(ids: purgedTrashIds)
-                        AlbumMembershipStore.shared.removeAssets(ids: purgedTrashIds)
-                        GridIndexStore.shared.unmarkTrashed(ids: restoredFromPurge)
+                        let gridIndex = self.gridIndex
+                        let albumMembership = self.albumMembership
+                        let purgedSnapshot = purgedTrashIds
+                        let restoredSnapshot = restoredFromPurge
+                        await Task.detached(priority: .userInitiated) {
+                            gridIndex.delete(ids: purgedSnapshot)
+                            albumMembership.removeAssets(ids: purgedSnapshot)
+                            gridIndex.unmarkTrashed(ids: restoredSnapshot)
+                        }.value
                         restoredIds.append(contentsOf: restoredFromPurge)
                         AppLogger.sync.info("Trash reconcile: \(purgedTrashIds.count) endgültig gelöscht entfernt, \(restoredFromPurge.count) wiederhergestellt, \(unverifiedPurgeCount) ungeprüft (von \(purgeCandidates.count) Kandidaten)")
                     }
@@ -1056,7 +1070,9 @@ final class SyncEngine {
             }
 
             // Finalize. Bezugspunkt ist der Beginn des Laufs — siehe `nextCheckpoint`.
-            syncState.lastSyncTimestamp = Self.nextCheckpoint(runStartedAt: startTime)
+            let checkpoint = Self.nextCheckpoint(runStartedAt: startTime)
+            syncState.lastSyncTimestamp = checkpoint
+            self.lastSyncDate = checkpoint
             syncState.totalAssetCount = serverTotal
             syncState.lastSyncDuration = Date().timeIntervalSince(startTime)
             syncState.syncTransport = .polling
@@ -1106,21 +1122,18 @@ final class SyncEngine {
                     apiClient: capturedClient
                 )
             }
-            isSyncing = false
             isSilentBackground = false
             return SyncRunResult(changedCount: changedIds.count, transport: .polling)
 
         } catch {
             if let urlError = error as? URLError, urlError.code == .cancelled {
                 AppLogger.sync.debug("Delta sync cancelled (likely due to overlapping trigger)")
-                isSyncing = false
                 isSilentBackground = false
                 return SyncRunResult(changedCount: 0, transport: .polling)
             }
             syncError = "Sync failed: \(error.localizedDescription)"
             syncStatus = "Sync error"
             AppLogger.sync.error("Delta sync error: \(error)")
-            isSyncing = false
             isSilentBackground = false
             return SyncRunResult(changedCount: 0, transport: .polling)
         }
@@ -1155,11 +1168,15 @@ final class SyncEngine {
     /// `DELETE /api/sync/ack` beendet die Sache sofort — dort liesse sich der
     /// Checkpoint nie zurücksetzen, ein Wiederholen wäre zwecklos.
     private func runOrientationBackfill(syncState: SyncState, client: SyncStreamClient) async {
-        switch GridIndexStore.shared.orientationColumnComplete() {
+        let gridIndex = self.gridIndex
+        let state = await Task.detached(priority: .utility) {
+            gridIndex.orientationColumnComplete()
+        }.value
+        switch state {
         case true:
-            // Frischinstallationen haben die Spalte längst gefüllt, bevor die Marke je
-            // geprüft wird; der Nachlauf beendet sich damit selbst.
-            GridIndexStore.shared.clearOrientationBackfillPending()
+            await Task.detached(priority: .utility) {
+                gridIndex.clearOrientationBackfillPending()
+            }.value
             AppLogger.sync.info("Orientierungs-Nachlauf: Spalte bereits vollständig — kein Replay nötig")
         case false:
             var resetGelungen = false
@@ -1168,13 +1185,20 @@ final class SyncEngine {
                 resetGelungen = true
                 AppLogger.sync.info("Orientierungs-Nachlauf: EXIF-Checkpoint zurückgesetzt, Replay startet")
             } catch SyncStreamError.ackFailed(404), SyncStreamError.ackFailed(405) {
-                GridIndexStore.shared.clearOrientationBackfillPending()
+                await Task.detached(priority: .utility) {
+                    gridIndex.clearOrientationBackfillPending()
+                }.value
                 AppLogger.sync.info("Server kennt DELETE /sync/ack nicht — Orientierungs-Nachlauf entfällt")
             } catch {
                 let grund = markFallbackReason(error: error, syncState: syncState)
-                let versuche = GridIndexStore.shared.registerOrientationBackfillFailure()
+                let versuche = await Task.detached(priority: .utility) {
+                    let count = gridIndex.registerOrientationBackfillFailure()
+                    if count >= GridIndexStore.orientationBackfillMaxAttempts {
+                        gridIndex.clearOrientationBackfillPending()
+                    }
+                    return count
+                }.value
                 if versuche >= GridIndexStore.orientationBackfillMaxAttempts {
-                    GridIndexStore.shared.clearOrientationBackfillPending()
                     AppLogger.sync.warning("Orientierungs-Nachlauf: \(versuche). Fehlschlag beim Checkpoint-Reset (\(grund)) — Budget aufgebraucht, Marke fällt: \(error)")
                 } else {
                     AppLogger.sync.error("Orientierungs-Nachlauf: Checkpoint-Reset fehlgeschlagen (\(grund), Versuch \(versuche)/\(GridIndexStore.orientationBackfillMaxAttempts)): \(error)")
@@ -1184,13 +1208,20 @@ final class SyncEngine {
             guard resetGelungen else { return }
             do {
                 _ = try await performStreamDeltaSync(syncState: syncState, client: client)
-                GridIndexStore.shared.clearOrientationBackfillPending()
+                await Task.detached(priority: .utility) {
+                    gridIndex.clearOrientationBackfillPending()
+                }.value
                 AppLogger.sync.info("Orientierungs-Nachlauf abgeschlossen")
             } catch {
                 let grund = markFallbackReason(error: error, syncState: syncState)
-                let versuche = GridIndexStore.shared.registerOrientationBackfillFailure()
+                let versuche = await Task.detached(priority: .utility) {
+                    let count = gridIndex.registerOrientationBackfillFailure()
+                    if count >= GridIndexStore.orientationBackfillMaxAttempts {
+                        gridIndex.clearOrientationBackfillPending()
+                    }
+                    return count
+                }.value
                 if versuche >= GridIndexStore.orientationBackfillMaxAttempts {
-                    GridIndexStore.shared.clearOrientationBackfillPending()
                     AppLogger.sync.warning("Orientierungs-Nachlauf: \(versuche). Fehlschlag beim Replay (\(grund)) — Budget aufgebraucht, Marke fällt: \(error)")
                 } else {
                     AppLogger.sync.error("Orientierungs-Nachlauf: Replay fehlgeschlagen (\(grund), Versuch \(versuche)/\(GridIndexStore.orientationBackfillMaxAttempts)): \(error)")
@@ -1206,7 +1237,6 @@ final class SyncEngine {
         client: SyncStreamClient,
         trigger: SyncTrigger = .launch
     ) async throws -> SyncRunResult {
-        isSyncing = true
         syncIsStreaming = true
         syncError = nil
         syncStatus = "Streaming changes…"
@@ -1216,6 +1246,8 @@ final class SyncEngine {
         // Capture everything needed as Sendable values BEFORE going off-main
         let container = modelContext.container
         let apiClient = self.apiClient
+        let gridIndex = self.gridIndex
+        let albumMembership = self.albumMembership
 
         // Fortschritt für den EXIF-Erstlauf: nur sichtbar, wenn der Server
         // massenhaft EXIF ausspielt (erster Lauf nach Einführung des Typs).
@@ -1266,7 +1298,7 @@ final class SyncEngine {
                 exifRetry.removeAll()
                 guard !pending.isEmpty else { return }
                 let retry = try applySyncExifResults(pending, container: container)
-                GridIndexStore.shared.updateExifFromSync(retry.matched)
+                gridIndex.updateExifFromSync(retry.matched)
                 metadataChanged.formUnion(retry.changedIds)
                 exifApplied += retry.matched.count
                 if !retry.unmatched.isEmpty {
@@ -1307,7 +1339,9 @@ final class SyncEngine {
                     let counts = try applySyncStreamResults(
                         upserted: batch.upserted,
                         deleted: batch.deleted,
-                        container: container
+                        container: container,
+                        gridIndex: gridIndex,
+                        albumMembership: albumMembership
                     )
                     upserts += counts.0
                     deletedIds.append(contentsOf: batch.deleted)
@@ -1324,7 +1358,7 @@ final class SyncEngine {
                         exifTotal = try? await apiClient.getAssetStatistics().total
                     }
                     let result = try applySyncExifResults(batch.exifs, container: container)
-                    GridIndexStore.shared.updateExifFromSync(result.matched)
+                    gridIndex.updateExifFromSync(result.matched)
                     // EXIF-only: ändert kein gerendertes Bild, siehe metadataChanged
                     // oben. Nicht in `changed` — sonst würde das Grid EXIF-Zeilen als
                     // Cache-invalidierende Änderung behandeln.
@@ -1378,7 +1412,9 @@ final class SyncEngine {
         // Der Stream quittiert serverseitig; dieser Zeitstempel ist trotzdem der
         // Cursor, den ein späterer Rückfall aufs Polling benutzt (`performDeltaSync`
         // liest ihn als `lastSync`). Also derselbe Bezugspunkt wie dort.
-        syncState.lastSyncTimestamp = Self.nextCheckpoint(runStartedAt: startTime)
+        let checkpoint = Self.nextCheckpoint(runStartedAt: startTime)
+        syncState.lastSyncTimestamp = checkpoint
+        self.lastSyncDate = checkpoint
         syncState.lastSyncDuration = Date().timeIntervalSince(startTime)
         syncState.lastSuccessfulStreamAt = Date()
         syncState.syncTransport = .stream
@@ -1492,10 +1528,11 @@ final class SyncEngine {
         // drop their membership rows too, or they'd linger forever — staleAlbumIds only
         // looks at albums that still exist.
         let serverAlbumIds = Set(allAlbums.map(\.id))
+        let albumMembership = self.albumMembership
         Task.detached(priority: .background) {
-            for albumId in AlbumMembershipStore.shared.indexedAlbumIds()
+            for albumId in albumMembership.indexedAlbumIds()
             where !serverAlbumIds.contains(albumId) {
-                AlbumMembershipStore.shared.removeAlbum(albumId: albumId)
+                albumMembership.removeAlbum(albumId: albumId)
             }
         }
     }
@@ -1508,8 +1545,9 @@ final class SyncEngine {
     private func syncStacksToCache() async {
         do {
             let stacks = try await apiClient.getStacks()
+            let gridIndex = self.gridIndex
             let geaendert = await Task.detached(priority: .utility) {
-                GridIndexStore.shared.applyStacks(stacks)
+                gridIndex.applyStacks(stacks)
             }.value
             AppLogger.sync.info("Stack sync: applied \(stacks.count) stacks to GridIndexStore (\(geaendert.count) assets changed)")
             // Nur bei echter Änderung und mit IDs: Das Raster blendet dann
@@ -1653,19 +1691,25 @@ func applyAlbumSync(
 func applySyncStreamResults(
     upserted: [SyncAsset],
     deleted: [String],
-    container: ModelContainer
+    container: ModelContainer,
+    gridIndex: GridIndexStore = .shared,
+    albumMembership: AlbumMembershipStore = .shared
 ) throws -> (Int, [String]) {
     let bgContext = ModelContext(container)
     bgContext.autosaveEnabled = false
 
-    // Apply upserts in batches
+    // Apply upserts in batches (batched SwiftData lookup statt N+1)
     var upsertCount = 0
     var changedIds = Set<String>()
+    let existingList = OfflineDownloadManager.fetchCachedAssets(
+        ids: upserted.map(\.id) + deleted,
+        excludeTrashed: false,
+        in: bgContext
+    )
+    var existingById = Dictionary(uniqueKeysWithValues: existingList.map { ($0.assetId, $0) })
+
     for syncAsset in upserted {
         let assetId = syncAsset.id
-        let predicate = #Predicate<CachedAsset> { $0.assetId == assetId }
-        var descriptor = FetchDescriptor(predicate: predicate)
-        descriptor.fetchLimit = 1
 
         // Gesperrte Assets werden nie lokal gespeichert – sie sind nur live
         // abrufbar (der gesperrte Ordner lädt direkt über die API). Wandert ein
@@ -1674,19 +1718,21 @@ func applySyncStreamResults(
         // mit Dateiname, Datum und Thumbhash im Store liegen. Gleiche Regel wie
         // in GridIndexStore.upsertFromSync.
         if syncAsset.visibility == "locked" {
-            if let existing = try bgContext.fetch(descriptor).first {
+            if let existing = existingById.removeValue(forKey: assetId) {
                 bgContext.delete(existing)
                 changedIds.insert(assetId)
             }
             continue
         }
 
-        if let existing = try bgContext.fetch(descriptor).first {
+        if let existing = existingById[assetId] {
             if existing.update(fromSync: syncAsset) {
                 changedIds.insert(syncAsset.id)
             }
         } else {
-            bgContext.insert(CachedAsset(fromSync: syncAsset))
+            let inserted = CachedAsset(fromSync: syncAsset)
+            bgContext.insert(inserted)
+            existingById[assetId] = inserted
             changedIds.insert(syncAsset.id)
         }
         upsertCount += 1
@@ -1702,12 +1748,7 @@ func applySyncStreamResults(
     // upsert with deletedAt set. So remove the asset locally instead of merely
     // flagging it trashed, otherwise it lingers in the local trash view.
     for deletedId in deleted {
-        let targetId = deletedId
-        let predicate = #Predicate<CachedAsset> { $0.assetId == targetId }
-        var descriptor = FetchDescriptor(predicate: predicate)
-        descriptor.fetchLimit = 1
-
-        if let cached = try bgContext.fetch(descriptor).first {
+        if let cached = existingById.removeValue(forKey: deletedId) {
             bgContext.delete(cached)
         }
         changedIds.insert(deletedId)
@@ -1716,10 +1757,10 @@ func applySyncStreamResults(
     try bgContext.save()
 
     // Keep grid index in sync
-    GridIndexStore.shared.upsertFromSync(upserted)
+    gridIndex.upsertFromSync(upserted)
     if !deleted.isEmpty {
-        GridIndexStore.shared.delete(ids: deleted)
-        AlbumMembershipStore.shared.removeAssets(ids: deleted)
+        gridIndex.delete(ids: deleted)
+        albumMembership.removeAssets(ids: deleted)
     }
 
     return (upsertCount, Array(changedIds))

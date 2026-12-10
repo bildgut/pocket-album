@@ -124,7 +124,7 @@ public enum AnalogArtifactRenderer {
         let inputSize = CGSize(width: image.width, height: image.height)
         let canvasSize = style.canvasSize(for: inputSize)
 
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
         guard let ctx = CGContext(
             data: nil,

@@ -9,11 +9,15 @@ struct PhoneEntdeckenView: View {
 
     @Bindable var modell: PhoneOrtsModell
     let apiClient: ImmichAPIClient
+    var photoFeed: PhonePhotoFeed? = nil
 
     @Environment(ConnectionManager.self) private var connection
     @Environment(\.modelContext) private var modelContext
     @State private var offlinePersonen: [PhoneOfflinePersonen.Eintrag] = []
     @AppStorage(PhoneOrtsUebersicht.aufgeklapptSchluessel) private var alleLaender = false
+    @State private var zeigtSwipe = false
+    @State private var collageAuswahl = PhoneCollageAuswahl()
+    @State private var collageAnfrage: PhoneCollageAnfrage?
 
     private var istOffline: Bool { connection.state.isOffline }
 
@@ -42,6 +46,31 @@ struct PhoneEntdeckenView: View {
             .onSubmit(of: .search) { sucheText() }
         }
         .phoneOfflineProgressBanner()
+        .fullScreenCover(isPresented: $zeigtSwipe) {
+            PhoneSwipeView(
+                apiClient: apiClient,
+                rechte: connection.keyRechte,
+                onGeloescht: { ids in
+                    let geloescht = Set(ids)
+                    Task {
+                        await photoFeed?.entferne(assetIds: geloescht)
+                        await modell.feed.entferne(assetIds: geloescht)
+                    }
+                }
+            )
+        }
+        .fullScreenCover(item: $collageAnfrage) { anfrage in
+            PhoneBentoCollageSheet(
+                photos: anfrage.photos,
+                albumTitle: anfrage.albumTitle,
+                apiClient: apiClient,
+                onDone: { collageAuswahl.beende() },
+                onPhotosChanged: { collageAuswahl.sync(ids: $0) }
+            )
+        }
+        .onChange(of: modell.auswahl) { _, _ in
+            collageAuswahl.beende()
+        }
         // Reagiert auch auf `istOffline`, nicht nur auf die Basis-URL: Sonst
         // bliebe ein Kaltstart offline ohne Katalog beim späteren
         // Online-Wechsel stehen — `apiClient.baseURL` ändert sich dabei nicht,
@@ -117,6 +146,7 @@ struct PhoneEntdeckenView: View {
                 offlineHinweis
             }
             VStack(alignment: .leading, spacing: 18) {
+                swipeKachelAbschnitt
                 offlinePersonenAbschnitt
                 zuletztAbschnitt
                 personenAbschnitt
@@ -150,6 +180,39 @@ struct PhoneEntdeckenView: View {
             .padding(.horizontal, 14)
     }
 
+    @ViewBuilder private var swipeKachelAbschnitt: some View {
+        if PhoneSwipeModus.istEinstiegSichtbar(rechte: connection.keyRechte, istOffline: istOffline) {
+            Button {
+                zeigtSwipe = true
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "rectangle.stack")
+                        .font(.title2)
+                        .foregroundStyle(Marke.akzent)
+                        .frame(width: 52, height: 52)
+                        .background(Marke.akzent.opacity(0.15), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(PhoneSwipeTexts.einstieg)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Text(PhoneSwipeTexts.einstiegUntertitel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(10)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 14)
+        }
+    }
+
     @ViewBuilder private var zuletztAbschnitt: some View {
         if !modell.zuletzt.isEmpty {
             abschnittsKopf(PhoneOrtsTexts.zuletzt)
@@ -176,7 +239,7 @@ struct PhoneEntdeckenView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(istOffline)
-                    .contextMenu {
+                    .deferredContextMenu {
                         Button(PhoneOrtsTexts.entfernen, systemImage: "trash", role: .destructive) {
                             modell.entferneZuletzt(eintrag.auswahl, basis: apiClient.baseURL.absoluteString)
                         }
@@ -380,12 +443,28 @@ struct PhoneEntdeckenView: View {
                 offlineHinweis
             }
             chipReihen
-            PhoneFeedRaster(feed: modell.feed, apiClient: apiClient, istOffline: istOffline)
+            PhoneFeedRaster(
+                feed: modell.feed,
+                apiClient: apiClient,
+                istOffline: istOffline,
+                auswahl: istOffline ? nil : collageAuswahl
+            )
             if modell.feed.abschnitte.isEmpty {
                 rasterLeer
                     .padding(.top, 40)
             }
         }
+        .overlay(alignment: .bottom) {
+            if !istOffline {
+                PhoneCollageOverlayPill(auswahl: collageAuswahl) {
+                    collageAnfrage = PhoneCollageAnfrage(
+                        photos: collageAuswahl.inputs(aus: modell.feed),
+                        albumTitle: PhoneOrtsTexts.beschriftung(fuer: modell.auswahl, namen: modell.personenNamen)
+                    )
+                }
+            }
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: collageAuswahl.istAktiv)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
             PhoneOrtsFilterLeiste(

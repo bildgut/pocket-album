@@ -90,14 +90,22 @@ final class ApplePhotoDeletionService {
 
     private let modelContext: ModelContext
     private let apiClient: ImmichAPIClient
+    private let firstByteProbe: (String) async -> OriginalByteProbeResult
     /// Eine Instanz pro Service: Die Prüfung läuft bewusst seriell, und nur so
     /// erreicht `abbrechen()` genau den Lauf, der gerade hängt.
     private let hasher = ApplePhotoResourceHasher()
     private lazy var journal = ApplePhotoDeletionJournal(modelContext: modelContext)
 
-    init(modelContext: ModelContext, apiClient: ImmichAPIClient) {
+    init(
+        modelContext: ModelContext,
+        apiClient: ImmichAPIClient,
+        firstByteProbe: ((String) async -> OriginalByteProbeResult)? = nil
+    ) {
         self.modelContext = modelContext
         self.apiClient = apiClient
+        self.firstByteProbe = firstByteProbe ?? { id in
+            await apiClient.probeOriginalFirstByte(id: id)
+        }
     }
 
     /// - Parameters:
@@ -442,7 +450,7 @@ final class ApplePhotoDeletionService {
         // steht schon fest — dann darf kein Original mehr aus iCloud geladen werden.
         let vorabUrteil = ApplePhotoDeletionVerifier.verdict(for: input)
         switch vorabUrteil {
-        case .serverAntwortetNicht, .nichtAufServer,
+        case .serverAntwortetNicht, .serverDateiNichtLesbar, .nichtAufServer,
              .lokalGeändert, .änderungsstandUnbekannt, .checksumFehltAufServer,
              // `.imPapierkorb` vergibt der Verifier nicht mehr — der Papierkorb ist
              // seit dem Probelauf ein Löschgrund, kein Haltegrund. Stünde der Fall
@@ -503,6 +511,7 @@ final class ApplePhotoDeletionService {
         // einem unvollständigen Live Photo einen kompletten iCloud-Download — und nach
         // einem Abbruch mitten im Video-Hash startet hier sonst ein **neuer**, nie
         // abgebrochener Hash-Lauf, während die Oberfläche „Bricht ab…" anzeigt.
+        var resolvedVideoAssetId: String?
         if input.isLivePhoto {
             // Das lokale `/live-video`-Mapping gibt es nur für Videoteile, die dieser
             // Client selbst hochgeladen hat. Fehlt es, nennt der Server den gepaarten
@@ -514,6 +523,7 @@ final class ApplePhotoDeletionService {
                 AppLogger.upload.info("AppleDelete: Asset \(immichAssetId) — weder Mapping noch livePhotoVideoId für den Live-Photo-Videoteil")
                 return .livePhotoVideoFehlt
             }
+            resolvedVideoAssetId = videoAssetId
             let (videoState, videoServerAsset) = await serverAntwort(for: videoAssetId)
             // Gehasht wird nur, wenn der Videoteil überhaupt noch freigabefähig ist:
             // ein weggeworfener Videoteil zählt allein dann, wenn auch das Standbild
@@ -574,7 +584,50 @@ final class ApplePhotoDeletionService {
             input.lokalerLesefehler = .keineResource
         }
 
-        return ApplePhotoDeletionVerifier.verdict(for: input)
+        let ergebnis = ApplePhotoDeletionVerifier.verdict(for: input)
+        return await verifyOriginalBytesReadable(
+            verdict: ergebnis,
+            immichAssetId: immichAssetId,
+            videoAssetId: resolvedVideoAssetId
+        )
+    }
+
+    /// Erstes-Byte-Beweis direkt vor endgültiger `.freigegeben`-Rückgabe:
+    /// Nur bei lebendem Server-Asset (`.freigegeben`), bewusst nicht bei `.freigegebenPapierkorb`.
+    func verifyOriginalBytesReadable(
+        verdict: ApplePhotoDeletionVerdict,
+        immichAssetId: String,
+        videoAssetId: String? = nil
+    ) async -> ApplePhotoDeletionVerdict {
+        guard verdict == .freigegeben else {
+            return verdict
+        }
+
+        switch await firstByteProbe(immichAssetId) {
+        case .readable:
+            break
+        case .missingOrEmpty:
+            AppLogger.upload.warning("AppleDelete: Asset \(immichAssetId) — Originaldatei auf dem Server nicht lesbar (Probe)")
+            return .serverDateiNichtLesbar
+        case .unreachable:
+            AppLogger.upload.warning("AppleDelete: Asset \(immichAssetId) — Originaldatei-Probe fehlgeschlagen (Server nicht erreichbar)")
+            return .serverAntwortetNicht
+        }
+
+        if let videoAssetId {
+            switch await firstByteProbe(videoAssetId) {
+            case .readable:
+                break
+            case .missingOrEmpty:
+                AppLogger.upload.warning("AppleDelete: Live-Photo-Videoteil \(videoAssetId) — Originaldatei auf dem Server nicht lesbar (Probe)")
+                return .serverDateiNichtLesbar
+            case .unreachable:
+                AppLogger.upload.warning("AppleDelete: Live-Photo-Videoteil \(videoAssetId) — Originaldatei-Probe fehlgeschlagen (Server nicht erreichbar)")
+                return .serverAntwortetNicht
+            }
+        }
+
+        return .freigegeben
     }
 
     /// `nil` als Status heißt „Server hat nicht geantwortet", nicht „alles in Ordnung".
@@ -723,6 +776,9 @@ final class ApplePhotoDeletionService {
     /// Entfernt die übergebenen, bereits serverseitig verifizierten Assets per
     /// `PHPhotoLibrary` aus Apple Photos. Landet in Apples "Kürzlich gelöscht"
     /// (30 Tage wiederherstellbar), kein Hard-Delete.
+    ///
+    /// Trennt 48-MP-ProRAW-Assets von Standard-Assets und schützt den
+    /// ProRAW-Löschschub mit einem 90-Sekunden-Timeout, um PhotoKit-Hänger abzufangen.
     private func deleteFromApplePhotos(localIdentifiers: [String]) async -> Int {
         guard !localIdentifiers.isEmpty else {
             AppLogger.upload.info("AppleDelete: nichts zu löschen — keine verifizierten Assets")
@@ -730,26 +786,86 @@ final class ApplePhotoDeletionService {
         }
 
         let authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        let result = PHAsset.fetchAssets(withLocalIdentifiers: localIdentifiers, options: nil)
-        AppLogger.upload.info("AppleDelete: \(result.count)/\(localIdentifiers.count) PHAsset(s) in Apple Photos gefunden (Berechtigung=\(authorization.rawValue))")
-        guard result.count > 0 else { return 0 }
-        var assetsToDelete: [PHAsset] = []
-        result.enumerateObjects { asset, _, _ in assetsToDelete.append(asset) }
+        let (standardIds, proRawIds, foundCount) = await Self.klassifiziereLöschBatch(für: localIdentifiers)
+        AppLogger.upload.info("AppleDelete: \(foundCount)/\(localIdentifiers.count) PHAsset(s) in Apple Photos gefunden (Standard=\(standardIds.count), ProRAW=\(proRawIds.count), Berechtigung=\(authorization.rawValue))")
+        guard foundCount > 0 else { return 0 }
 
-        do {
-            try await PHPhotoLibrary.shared().performChanges {
-                PHAssetChangeRequest.deleteAssets(assetsToDelete as NSArray)
+        var deletedCount = 0
+
+        if !standardIds.isEmpty {
+            let result = PHAsset.fetchAssets(withLocalIdentifiers: standardIds, options: nil)
+            var standardAssets: [PHAsset] = []
+            standardAssets.reserveCapacity(result.count)
+            result.enumerateObjects { asset, _, _ in standardAssets.append(asset) }
+
+            if !standardAssets.isEmpty {
+                do {
+                    try await PHPhotoLibrary.shared().performChanges {
+                        PHAssetChangeRequest.deleteAssets(standardAssets as NSArray)
+                    }
+                    deletedCount += standardAssets.count
+                    AppLogger.upload.info("AppleDelete: removed \(standardAssets.count) standard asset(s) from Apple Photos after sync")
+                } catch {
+                    AppLogger.upload.warning("AppleDelete: PHPhotoLibrary standard deletion failed: \(error.localizedDescription)")
+                }
             }
-            AppLogger.upload.info("AppleDelete: removed \(assetsToDelete.count) asset(s) from Apple Photos after sync")
+        }
+
+        if !proRawIds.isEmpty {
+            AppLogger.upload.info("AppleDelete: lösche \(proRawIds.count) ProRAW-Asset(s) getrennt (Timeout 90s)")
+            do {
+                let removed = try await ApplePhotoDeletionBatchSplitter.runWithTimeout(timeout: .seconds(90)) {
+                    let result = PHAsset.fetchAssets(withLocalIdentifiers: proRawIds, options: nil)
+                    var proRawAssets: [PHAsset] = []
+                    proRawAssets.reserveCapacity(result.count)
+                    result.enumerateObjects { asset, _, _ in proRawAssets.append(asset) }
+                    guard !proRawAssets.isEmpty else { return 0 }
+                    try await PHPhotoLibrary.shared().performChanges {
+                        PHAssetChangeRequest.deleteAssets(proRawAssets as NSArray)
+                    }
+                    return proRawAssets.count
+                }
+                deletedCount += removed
+                AppLogger.upload.info("AppleDelete: removed \(removed) ProRAW asset(s) from Apple Photos after sync")
+            } catch is BatchTimeoutError {
+                AppLogger.upload.error("AppleDelete: Timeout (90s) beim Löschen von \(proRawIds.count) ProRAW-Asset(s) — bereits gelöschte Teilmenge=\(deletedCount)")
+            } catch {
+                AppLogger.upload.warning("AppleDelete: PHPhotoLibrary ProRAW deletion failed: \(error.localizedDescription)")
+            }
+        }
+
+        if deletedCount > 0 {
             NotificationCenter.default.post(
                 name: .applePhotosDeletedAfterSync,
                 object: nil,
-                userInfo: ["count": assetsToDelete.count]
+                userInfo: ["count": deletedCount]
             )
-            return assetsToDelete.count
-        } catch {
-            AppLogger.upload.warning("AppleDelete: PHPhotoLibrary deletion failed: \(error.localizedDescription)")
-            return 0
+        }
+        return deletedCount
+    }
+
+    private nonisolated static func klassifiziereLöschBatch(
+        für localIdentifiers: [String]
+    ) async -> (standard: [String], proRaw: [String], foundCount: Int) {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let result = PHAsset.fetchAssets(withLocalIdentifiers: localIdentifiers, options: nil)
+                var items: [(id: String, isProRaw: Bool)] = []
+                items.reserveCapacity(result.count)
+                result.enumerateObjects { asset, _, _ in
+                    let ressourcen = PHAssetResource.assetResources(for: asset)
+                    let isProRaw = ApplePhotoDeletionBatchSplitter.isProRawAsset(
+                        resourceTypes: ressourcen.map { $0.type.rawValue },
+                        utis: ressourcen.map(\.uniformTypeIdentifier),
+                        fileNames: ressourcen.map(\.originalFilename),
+                        pixelWidth: asset.pixelWidth,
+                        pixelHeight: asset.pixelHeight
+                    )
+                    items.append((id: asset.localIdentifier, isProRaw: isProRaw))
+                }
+                let split = ApplePhotoDeletionBatchSplitter.splitProRaw(items: items)
+                continuation.resume(returning: (split.standard, split.proRaw, items.count))
+            }
         }
     }
 }

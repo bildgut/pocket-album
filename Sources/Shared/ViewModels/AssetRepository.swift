@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import SwiftUI
 import os
 
 @Observable
@@ -44,6 +45,23 @@ final class AssetRepository {
     private(set) var localVisibleTotal = 0
     private(set) var isLocalPagingEnabled = false
     private var isLoadingLocalPage = false
+    /// Serialisierte Kette asynchroner SQLite-Mutationen (off-`@MainActor`).
+    private var gridMutationChain: Task<Void, Never>?
+    private var cacheLoadTask: Task<Void, Never>?
+
+    private func enqueueGridMutation(_ work: @escaping @Sendable (GridIndexStore) -> Void) {
+        let previous = gridMutationChain
+        let store = gridIndex
+        gridMutationChain = Task.detached(priority: .userInitiated) {
+            await previous?.value
+            work(store)
+        }
+    }
+
+    /// Wartet auf alle laufenden Hintergrund-Schreibzugriffe in `GridIndexStore` (z. B. für Tests).
+    func flushPendingGridWrites() async {
+        await gridMutationChain?.value
+    }
 
     /// Raw API fallback pagination state
     var currentPage = 1
@@ -71,19 +89,40 @@ final class AssetRepository {
     // MARK: - Loading
     
     func loadAssetsFromCache() {
+        cacheLoadTask?.cancel()
+        cacheLoadTask = Task {
+            await self.loadAssetsFromCacheAsync()
+        }
+    }
+
+    func loadAssetsFromCacheAsync() async {
         let signpostID = OSSignpostID(log: AppLogger.dataPerf)
         os_signpost(.begin, log: AppLogger.dataPerf, name: "LoadAssetsFromCache", signpostID: signpostID)
 
+        let pendingWrites = gridMutationChain
+        let pageSize = localPageSize
+        let fastSnapshot = await Task.detached(priority: .userInitiated) { [gridIndex] () -> (total: Int, firstPage: [Asset]) in
+            await pendingWrites?.value
+            let total = gridIndex.countVisible()
+            guard total > 0 else { return (0, []) }
+            let firstPage = gridIndex.loadVisiblePage(offset: 0, limit: pageSize)
+            return (total, firstPage)
+        }.value
+
+        guard !Task.isCancelled else {
+            os_signpost(.end, log: AppLogger.dataPerf, name: "LoadAssetsFromCache", signpostID: signpostID, "cancelled")
+            return
+        }
+
         // Fast path: load first page from grid index and paginate on demand.
-        localVisibleTotal = gridIndex.countVisible()
-        if localVisibleTotal > 0 {
-            let firstPage = gridIndex.loadVisiblePage(offset: 0, limit: localPageSize)
-            localOffset = firstPage.count
+        if fastSnapshot.total > 0 {
+            localVisibleTotal = fastSnapshot.total
+            localOffset = fastSnapshot.firstPage.count
             isLocalPagingEnabled = true
             isLoadingLocalPage = false
             hasMore = localOffset < localVisibleTotal
-            self.cachedAssets = firstPage
-            self.totalCount = localVisibleTotal
+            self.cachedAssets = fastSnapshot.firstPage
+            self.totalCount = fastSnapshot.total
 
             // Sofort an `MainView` melden, damit `libraryDataSource` nicht erst auf
             // den asynchronen Statistik-/Favoriten-/Panorama-Durchlauf in `recomputeDerivedArrays()`
@@ -91,12 +130,14 @@ final class AssetRepository {
             self.forceRefreshTrigger = UUID()
             self.recomputeDerivedArrays()
             os_signpost(.end, log: AppLogger.dataPerf, name: "LoadAssetsFromCache", signpostID: signpostID,
-                        "%d/%d assets from grid index", firstPage.count, localVisibleTotal)
+                        "%d/%d assets from grid index", fastSnapshot.firstPage.count, fastSnapshot.total)
             return
         }
 
         // Slow path: SwiftData fallback
         guard let modelContext else {
+            localVisibleTotal = 0
+            localOffset = 0
             hasMore = false
             isLocalPagingEnabled = false
             os_signpost(.end, log: AppLogger.dataPerf, name: "LoadAssetsFromCache", signpostID: signpostID, "no context")
@@ -104,7 +145,7 @@ final class AssetRepository {
         }
         let container = modelContext.container
 
-        Task.detached(priority: .userInitiated) {
+        await Task.detached(priority: .userInitiated) { [gridIndex] in
             let bgContext = ModelContext(container)
             bgContext.autosaveEnabled = false
 
@@ -116,7 +157,7 @@ final class AssetRepository {
             var isFirstBatch = true
             var allCached: [CachedAsset] = []
 
-            while true {
+            while !Task.isCancelled {
                 var descriptor = FetchDescriptor<CachedAsset>(
                     predicate: #Predicate<CachedAsset> { $0.isTrashed == false && $0.isArchived == false && $0.isHidden == false },
                     sortBy: [SortDescriptor(\.fileCreatedAt, order: .reverse)]
@@ -151,13 +192,13 @@ final class AssetRepository {
                 if isDone { break }
             }
 
-            if !allCached.isEmpty {
-                self.gridIndex.upsertFromCache(allCached)
+            if !allCached.isEmpty && !Task.isCancelled {
+                gridIndex.upsertFromCache(allCached)
             }
 
             os_signpost(.end, log: AppLogger.dataPerf, name: "LoadAssetsFromCache", signpostID: signpostID,
                         "%d assets from SwiftData", allAssets.count)
-        }
+        }.value
     }
 
     func loadNextLocalPage() async {
@@ -190,7 +231,9 @@ final class AssetRepository {
             // Also neu erheben statt raten: Kommt eine Zahl, ist sie maßgeblich.
             // Kommt keine, war es ein Lesefehler — dann bleibt alles stehen und der
             // nächste Versuch zählt erneut.
-            if let ist = gridIndex.countVisibleChecked() {
+            if let ist = await Task.detached(priority: .userInitiated, operation: { [gridIndex] in
+                gridIndex.countVisibleChecked()
+            }).value {
                 localVisibleTotal = ist
                 totalCount = ist
             }
@@ -243,7 +286,9 @@ final class AssetRepository {
         if let idx = cachedAssets.firstIndex(where: { $0.id == id }) {
             return idx
         }
-        guard let targetOffset = gridIndex.offsetOfAsset(id: id) else { return nil }
+        guard let targetOffset = await Task.detached(priority: .userInitiated, operation: { [gridIndex] in
+            gridIndex.offsetOfAsset(id: id)
+        }).value else { return nil }
         await ensureLoaded(upToOffset: targetOffset)
         return cachedAssets.firstIndex(where: { $0.id == id })
     }
@@ -257,7 +302,9 @@ final class AssetRepository {
         if let idx = cachedAssets.firstIndex(where: { $0.fileCreatedAt <= targetISO }) {
             return idx
         }
-        guard let targetOffset = gridIndex.offsetOfDate(targetISO) else { return nil }
+        guard let targetOffset = await Task.detached(priority: .userInitiated, operation: { [gridIndex] in
+            gridIndex.offsetOfDate(targetISO)
+        }).value else { return nil }
         await ensureLoaded(upToOffset: targetOffset)
         return cachedAssets.firstIndex(where: { $0.fileCreatedAt <= targetISO })
     }
@@ -314,10 +361,12 @@ final class AssetRepository {
         derivedStateTask?.cancel()
         // Capture what we need before going off-main.
         let snapshot = cachedAssets
+        let pendingWrites = gridMutationChain
 
         derivedStateTask = Task {
             // Run all SQLite queries off the main thread.
             let result = await Task.detached(priority: .userInitiated) { [gridIndex] () -> (favs: [Asset], vids: [Asset], panos: [Asset], libSub: String, favSub: String) in
+                await pendingWrites?.value
                 if gridIndex.countVisible() > 0 {
                     let derived = gridIndex.loadDerivedCollections()
                     let panos = gridIndex.loadPanoramas()
@@ -385,7 +434,7 @@ final class AssetRepository {
         // loadAssetsFromCache() call (which reads from GridIndexStore, not SwiftData).
         // Without this the asset disappears the moment a background sync or
         // foreground transition triggers a cache reload.
-        gridIndex.upsert([asset])
+        enqueueGridMutation { $0.upsert([asset]) }
 
         guard !cachedAssets.contains(where: { $0.id == asset.id }) else { return }
 
@@ -411,6 +460,11 @@ final class AssetRepository {
         if ids.isEmpty {
             loadAssetsFromCache()
         } else {
+            // GridIndexStore muss VOR `recomputeDerivedArrays()` als gelöscht markiert
+            // werden, sonst lädt `loadDerivedCollections()` (Videos, Favoriten, Panoramen)
+            // die eben gelöschten IDs direkt wieder aus SQLite zurück ins Raster.
+            enqueueGridMutation { $0.markTrashed(ids: ids) }
+
             let idSet = Set(ids)
             let beforeCount = cachedAssets.count
             cachedAssets.removeAll { idSet.contains($0.id) }
@@ -459,7 +513,7 @@ final class AssetRepository {
         // The grid index is the primary read path for the timeline — without
         // clearing the flag here, restored assets stay invisible until the next
         // full reconciliation heals them.
-        gridIndex.unmarkTrashed(ids: ids)
+        enqueueGridMutation { $0.unmarkTrashed(ids: ids) }
         loadAssetsFromCache()
     }
 
@@ -559,5 +613,60 @@ final class AssetRepository {
         localVisibleTotal = totalCount
         hasMore = isLocalPagingEnabled && localOffset < localVisibleTotal
         recomputeDerivedArrays()
+    }
+
+    /// Optimistisches In-Place-Update der Bewertung (`1...5` oder `0` zum Entfernen)
+    /// für die betroffenen Assets — ohne Vollsortierung oder Neugruppierung.
+    func updateRating(assetIds: [String], rating: Int) {
+        guard !assetIds.isEmpty else { return }
+        enqueueGridMutation { $0.updateRating(assetIds: assetIds, rating: rating) }
+
+        let idSet = Set(assetIds)
+        let targetNormalized = RatingShortcut.normalizedRating(rating)
+
+        func applyInPlace(_ array: inout [Asset]) -> Bool {
+            guard !array.isEmpty else { return false }
+            var updated: [Asset]?
+            for index in array.indices {
+                let current = array[index]
+                let currentNormalized = RatingShortcut.normalizedRating(current.exifInfo?.rating ?? 0)
+                if idSet.contains(current.id), currentNormalized != targetNormalized {
+                    if updated == nil {
+                        updated = []
+                        updated?.reserveCapacity(array.count)
+                        updated?.append(contentsOf: array[..<index])
+                    }
+                    updated?.append(RatingShortcut.applyingRating(rating, to: current))
+                } else {
+                    updated?.append(current)
+                }
+            }
+            guard let updated else { return false }
+            array = updated
+            return true
+        }
+
+        let mainChanged = applyInPlace(&cachedAssets)
+        let favChanged = applyInPlace(&favoriteAssets)
+        let vidChanged = applyInPlace(&videoAssets)
+        let panoChanged = applyInPlace(&panoramaAssets)
+
+        if mainChanged || favChanged || vidChanged || panoChanged {
+            forceRefreshTrigger = UUID()
+        }
+        if favChanged || vidChanged || panoChanged {
+            inventoryVersion = UUID()
+        }
+    }
+}
+
+private struct AssetRepositoryEnvironmentKey: EnvironmentKey {
+    static let defaultValue: AssetRepository? = nil
+}
+
+extension EnvironmentValues {
+    var assetRepository: AssetRepository? {
+        get { self[AssetRepositoryEnvironmentKey.self] }
+        set { self[AssetRepositoryEnvironmentKey.self] = newValue }
     }
 }

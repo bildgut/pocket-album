@@ -90,4 +90,13 @@ extension Notification.Name {
     static let stackRepresentativeReplaced = Notification.Name("stackRepresentativeReplaced")
     /// KI-Zuschnitt → „Im Editor verfeinern": öffnet den Beschnitt-Editor der
     /// Detailansicht vorbefüllt (userInfo: assetId, rect als NSValue, aspect-RawValue).
+    /// Öffnet das Bento-Collage-Studio für ausgewählte Assets.
+    /// userInfo: ["assetIds": [String]] (+ optional ["albumName": String])
+    static let showBentoCollageSheet = Notification.Name("showBentoCollageSheet")
+    /// Öffnet das Editorial- & Galerie-Studio aus dem Looks-Inspector in der Detailansicht.
+    /// userInfo: optional ["signatureId": String]
+    static let openEditorialStudioRequested = Notification.Name("openEditorialStudioRequested")
+    /// Öffnet das Editorial- & Galerie-Studio für 2–9 ausgewählte Assets im Fotogitter.
+    /// userInfo: ["assetIds": [String]]
+    static let showEditorialStudioSheet = Notification.Name("showEditorialStudioSheet")
 }

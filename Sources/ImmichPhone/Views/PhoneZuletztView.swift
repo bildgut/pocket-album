@@ -75,13 +75,21 @@ struct PhoneZuletztInhalt: View {
     private let columns = PhoneRasterSpalten.fotos
 
     var body: some View {
+        let apiClient = connection.apiClient
+        let pipeline = connection.imagePipeline ?? .shared
+        let connState = connection.state
         ScrollView {
             LazyVGrid(columns: columns, spacing: 2) {
                 ForEach(Array(eintraege.enumerated()), id: \.element.id) { index, eintrag in
                     Button {
                         praesentierterStartindex = PhoneAssetStartIndex(index: index)
                     } label: {
-                        PhoneGridTile(eintrag: eintrag)
+                        PhoneGridTile(
+                            eintrag: eintrag,
+                            thumbnailURL: apiClient?.thumbnailURL(assetId: eintrag.id, size: .thumbnail),
+                            pipeline: pipeline,
+                            connectionState: connState
+                        )
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(PhoneGridTile.beschriftung(fuer: eintrag))
@@ -153,11 +161,11 @@ struct PhoneZuletztInhalt: View {
             eintraege = []
             return
         }
-        let ids = pin.assetIds
-        let descriptor = FetchDescriptor<CachedAsset>(
-            predicate: #Predicate<CachedAsset> { ids.contains($0.assetId) && $0.isTrashed == false }
+        let assets = OfflineDownloadManager.fetchCachedAssets(
+            ids: pin.assetIds,
+            excludeTrashed: true,
+            in: modelContext
         )
-        let assets = (try? modelContext.fetch(descriptor)) ?? []
         eintraege = assets
             .sorted { $0.fileCreatedAt != $1.fileCreatedAt ? $0.fileCreatedAt > $1.fileCreatedAt : $0.assetId < $1.assetId }
             .map {

@@ -281,7 +281,6 @@ struct PhoneOrtsFacettenTests {
 /// laufenden `Task` mittendrin abzubrechen, bevor die Anfrage zurückkommt.
 private func traegerServer() -> OrteMockURLProtocol.Handler {
     { request, _ in
-        Thread.sleep(forTimeInterval: 0.5)
         switch request.url?.path {
         case "/api/search/statistics":
             return (200, Data(#"{"total":251}"#.utf8))
@@ -305,7 +304,7 @@ struct PhoneOrtsFacettenAbbruchTests {
 
     @Test("Ein mittendrin abgebrochener laden()-Lauf zeigt keinen Fehler")
     func abgebrochenesLadenZeigtKeinenFehler() async {
-        OrteMockURLProtocol.registriere(host: host, traegerServer())
+        OrteMockURLProtocol.registriere(host: host, verzoegerung: 0.5, traegerServer())
         defer { OrteMockURLProtocol.entferne(host: host) }
 
         let facetten = PhoneOrtsFacetten()
@@ -329,7 +328,7 @@ struct PhoneOrtsFacettenAbbruchTests {
 
     @Test("Ein mittendrin abgebrochener personenErmitteln()-Lauf endet nicht in .fehler")
     func abgebrochenePersonenErmittlungZeigtKeinenFehler() async {
-        OrteMockURLProtocol.registriere(host: host, traegerServer())
+        OrteMockURLProtocol.registriere(host: host, verzoegerung: 0.5, traegerServer())
         defer { OrteMockURLProtocol.entferne(host: host) }
 
         let facetten = PhoneOrtsFacetten()

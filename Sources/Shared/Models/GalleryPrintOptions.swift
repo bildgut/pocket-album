@@ -176,6 +176,7 @@ public struct GalleryPrintConfig: Codable, Hashable, Sendable {
     public var subtitleText: String = ""
     public var dateLocationText: String = ""
     public var embossEffect: Bool = true
+    public var barytaPaperTexture: Bool = false
 
     public var exportFormat: GalleryExportFormat = .jpeg
 
@@ -193,6 +194,7 @@ public struct GalleryPrintConfig: Codable, Hashable, Sendable {
         subtitleText: String = "",
         dateLocationText: String = "",
         embossEffect: Bool = true,
+        barytaPaperTexture: Bool = false,
         exportFormat: GalleryExportFormat = .jpeg
     ) {
         self.paperSize = paperSize
@@ -208,7 +210,33 @@ public struct GalleryPrintConfig: Codable, Hashable, Sendable {
         self.subtitleText = subtitleText
         self.dateLocationText = dateLocationText
         self.embossEffect = embossEffect
+        self.barytaPaperTexture = barytaPaperTexture
         self.exportFormat = exportFormat
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case paperSize, orientation, mattingColor, marginScale, isExhibitionWeighted, edgeStyle
+        case showTypography, fontDesign, alignment, titleText, subtitleText, dateLocationText
+        case embossEffect, barytaPaperTexture, exportFormat
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        paperSize = try c.decodeIfPresent(PrintPaperSize.self, forKey: .paperSize) ?? .a4
+        orientation = try c.decodeIfPresent(PrintOrientation.self, forKey: .orientation) ?? .auto
+        mattingColor = try c.decodeIfPresent(PassepartoutColor.self, forKey: .mattingColor) ?? .museumWhite
+        marginScale = try c.decodeIfPresent(Double.self, forKey: .marginScale) ?? 0.08
+        isExhibitionWeighted = try c.decodeIfPresent(Bool.self, forKey: .isExhibitionWeighted) ?? true
+        edgeStyle = try c.decodeIfPresent(FrameEdgeStyle.self, forKey: .edgeStyle) ?? .innerBevel
+        showTypography = try c.decodeIfPresent(Bool.self, forKey: .showTypography) ?? true
+        fontDesign = try c.decodeIfPresent(GalleryFontDesign.self, forKey: .fontDesign) ?? .classicSerif
+        alignment = try c.decodeIfPresent(GalleryCaptionAlignment.self, forKey: .alignment) ?? .center
+        titleText = try c.decodeIfPresent(String.self, forKey: .titleText) ?? ""
+        subtitleText = try c.decodeIfPresent(String.self, forKey: .subtitleText) ?? ""
+        dateLocationText = try c.decodeIfPresent(String.self, forKey: .dateLocationText) ?? ""
+        embossEffect = try c.decodeIfPresent(Bool.self, forKey: .embossEffect) ?? true
+        barytaPaperTexture = try c.decodeIfPresent(Bool.self, forKey: .barytaPaperTexture) ?? false
+        exportFormat = try c.decodeIfPresent(GalleryExportFormat.self, forKey: .exportFormat) ?? .jpeg
     }
 
     /// Hilfsfunktion zur automatischen Erzeugung von EXIF-Text
@@ -260,8 +288,15 @@ public struct GalleryPrintConfig: Codable, Hashable, Sendable {
         return parts.joined(separator: "  |  ")
     }
 
-    /// Hilfsfunktion für Datum & Ort
-    public static func makeDateLocationSummary(date: Date?, city: String?, country: String?) -> String {
+    /// Hilfsfunktion für Datum & Ort (optional mit lokal berechnetem Sonnenstands-Badge zur Goldenen/Blauen Stunde).
+    public static func makeDateLocationSummary(
+        date: Date?,
+        city: String?,
+        country: String?,
+        latitude: Double? = nil,
+        longitude: Double? = nil,
+        includeSolarBadge: Bool = true
+    ) -> String {
         var parts: [String] = []
 
         if let city, !city.isEmpty {
@@ -280,6 +315,14 @@ public struct GalleryPrintConfig: Codable, Hashable, Sendable {
             formatter.timeStyle = .none
             formatter.locale = Locale(identifier: "de_DE")
             parts.append(formatter.string(from: date).uppercased())
+
+            if includeSolarBadge,
+               let latitude,
+               let longitude,
+               let reading = SolarElevation.reading(for: date, latitude: latitude, longitude: longitude),
+               reading.phase == .goldenHour || reading.phase == .blueHour {
+                parts.append(reading.formattedBadge)
+            }
         }
 
         return parts.joined(separator: "  •  ")

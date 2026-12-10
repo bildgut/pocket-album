@@ -77,6 +77,9 @@ struct PhoneRootView: View {
     /// aufging und ersetzt wurde. Das Schließen des Hinweises setzt ihn zurück.
     @AppStorage(PhoneModelContainer.storeZurueckgesetztKey) private var storeZurueckgesetzt = false
 
+    /// In-Place-Viewer-Host über der TabView für fließende Kachel-Übergänge.
+    @State private var viewerHost = PhoneViewerHost()
+
     private var ersterReiter: PhoneReiter {
         startReiterRohwert == PhoneReiter.alben.rawValue ? .alben : .fotos
     }
@@ -117,7 +120,7 @@ struct PhoneRootView: View {
                     // (siehe die Auswahl-Bindung oben). Smart Alben sind seit September
                     // 2026 kein eigener Reiter mehr, sondern ein Abschnitt im Alben-Reiter.
                     Tab("Explore", systemImage: "magnifyingglass", value: PhoneReiter.entdecken) {
-                        PhoneEntdeckenView(modell: orte, apiClient: client)
+                        PhoneEntdeckenView(modell: orte, apiClient: client, photoFeed: photoFeed)
                     }
                     // Vierter Reiter, ohne Zustand hier oben: `PhoneSettingsView`
                     // liest die Vermerke selbst per `@Query` und den Server aus
@@ -125,6 +128,12 @@ struct PhoneRootView: View {
                     // verlieren könnte (anders als bei `photoFeed` und `offline`).
                     Tab("Settings", systemImage: "gearshape", value: PhoneReiter.einstellungen) {
                         PhoneSettingsView(photoFeed: photoFeed, orte: orte)
+                    }
+                }
+                .phoneViewerHost(viewerHost)
+                .onChange(of: connection.state.canBrowse) { _, canBrowse in
+                    if !canBrowse {
+                        viewerHost.closeImmediately()
                     }
                 }
             } else if PhoneRootWeiche.zweig(state: connection.state, istKonfiguriert: connection.isConfigured, bereit: false) == .verbindet {

@@ -141,6 +141,8 @@ targets:
           - Resources
           - Info.plist
           - PrivacyInfo.xcprivacy
+          - ImmichPhone.entitlements
+      - path: Sources/ImmichFileProvider/FileProviderSharedConfig.swift
       - path: Sources/ImmichPhone/Resources/Localizable.xcstrings
         buildPhase: resources
       # Privacy Manifest (App-Store-Pflicht): kein Tracking, keine erhobenen
@@ -156,6 +158,8 @@ targets:
       - path: Resources/PocketAlbum.icon
         buildPhase: resources
     dependencies:
+      - target: PocketAlbumFileProvider
+      - target: PocketAlbumMessages
       - package: Nuke
         product: NukeUI
     info:
@@ -192,6 +196,7 @@ targets:
           # bis der Schlüssel entfernt war (Commit bd97848). Nicht „aufräumen".
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "This app connects to your Immich server on your local network or via VPN."
+        ImmichFileProviderDocumentGroup: group.com.ralksta.pocketalbum
         # **Ohne diesen Eintrag verbindet iOS nie eine Zweitbildschirm-Szene.**
         # Der App-Delegierte allein genügt nicht: `configurationForConnecting`
         # wird für diese Rolle gar nicht erst gerufen, weil das System die
@@ -236,12 +241,13 @@ targets:
         SWIFT_VERSION: "5"
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum
         BUNDLE_ID_PREFIX: com.example
-        MARKETING_VERSION: "0.10.0"
-        CURRENT_PROJECT_VERSION: "24"
+        MARKETING_VERSION: "0.11.0"
+        CURRENT_PROJECT_VERSION: "30"
         # NO: Mit YES überschreibt Xcode CFBundleName aus der Info.plist mit
         # PRODUCT_NAME („ImmichPhone"). Alle Schlüssel stehen oben unter `info:`.
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/ImmichPhone/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Sources/ImmichPhone/ImmichPhone.entitlements
         # Fuer den Simulator braucht es keine Signierung, fuers echte Geraet
         # zwingend. Der Wert stand hier auf NO, solange nur der Simulator
         # bedient wurde — damit scheiterte jeder Geraetebau, bevor er anfing.
@@ -266,6 +272,128 @@ targets:
         Release:
           SWIFT_OPTIMIZATION_LEVEL: -O
 
+  PocketAlbumFileProvider:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources/ImmichFileProvider
+        excludes:
+          - Info.plist
+          - ImmichFileProvider.entitlements
+          - ImmichFileProviderActions.swift
+          - Assets.xcassets
+      - path: Sources/Shared/Services/NetworkSecurityCore.swift
+      - path: Sources/PocketAlbumFileProvider/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    info:
+      path: Sources/PocketAlbumFileProvider/Info.plist
+      properties:
+        CFBundleDisplayName: Pocket Album
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSAppTransportSecurity:
+          # Bewusst NUR NSAllowsArbitraryLoads: Steht daneben ein spezifischerer
+          # NSAllows*-Schlüssel (etwa NSAllowsLocalNetworking), ignoriert ATS
+          # NSAllowsArbitraryLoads komplett — Tailscale-CGNAT (100.64/10) gilt
+          # nicht als lokal und schlüge dann über HTTP fehl. HTTPS-Vorgabe für
+          # Nicht-LAN/Nicht-Tailscale und Redirect-Schutz greifen auf App-Ebene.
+          NSAllowsArbitraryLoads: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.fileprovider-nonui
+          NSExtensionPrincipalClass: ImmichFileProviderExtension
+          NSExtensionFileProviderDocumentGroup: group.com.ralksta.pocketalbum
+          NSExtensionFileProviderSupportsEnumeration: true
+          NSExtensionFileProviderDownloadPipelineDepth: 8
+    preBuildScripts:
+      - <<: *verbotUserDefaultsStandard
+    # Team ID and bundle ID prefix live in Local.xcconfig (not checked in;
+    # template: Local.xcconfig.example). Only needed for real devices.
+    configFiles:
+      Debug: Local.xcconfig
+      Release: Local.xcconfig
+    settings:
+      base:
+        SWIFT_VERSION: "5"
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum.fileprovider
+        BUNDLE_ID_PREFIX: com.example
+        MARKETING_VERSION: "0.11.0"
+        CURRENT_PROJECT_VERSION: "30"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/PocketAlbumFileProvider/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Sources/PocketAlbumFileProvider/PocketAlbumFileProvider.entitlements
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: -O
+
+  PocketAlbumMessages:
+    type: app-extension.messages
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources/PocketAlbumMessages
+        excludes:
+          - Info.plist
+          - PocketAlbumMessages.entitlements
+          - PrivacyInfo.xcprivacy
+          - Assets.xcassets
+      - path: Sources/ImmichFileProvider/FileProviderSharedConfig.swift
+      - path: Sources/Shared/Services/NetworkSecurityCore.swift
+      - path: Sources/Shared/Collage
+      - path: Sources/Shared/Services/Laendernamen.swift
+      - path: Sources/PocketAlbumMessages/Assets.xcassets
+        buildPhase: resources
+      - path: Sources/PocketAlbumMessages/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - sdk: Messages.framework
+    info:
+      path: Sources/PocketAlbumMessages/Info.plist
+      properties:
+        CFBundleDisplayName: Pocket Album
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ImmichFileProviderDocumentGroup: group.com.ralksta.pocketalbum
+        NSAppTransportSecurity:
+          # Bewusst NUR NSAllowsArbitraryLoads: Steht daneben ein spezifischerer
+          # NSAllows*-Schlüssel (etwa NSAllowsLocalNetworking), ignoriert ATS
+          # NSAllowsArbitraryLoads komplett — Tailscale-CGNAT (100.64/10) gilt
+          # nicht als lokal und schlüge dann über HTTP fehl. HTTPS-Vorgabe für
+          # Nicht-LAN/Nicht-Tailscale und Redirect-Schutz greifen auf App-Ebene.
+          NSAllowsArbitraryLoads: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.message-payload-provider
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).MessagesViewController
+    preBuildScripts:
+      - <<: *verbotUserDefaultsStandard
+    # Team ID and bundle ID prefix live in Local.xcconfig (not checked in;
+    # template: Local.xcconfig.example). Only needed for real devices.
+    configFiles:
+      Debug: Local.xcconfig
+      Release: Local.xcconfig
+    settings:
+      base:
+        SWIFT_VERSION: "5"
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum.messages
+        BUNDLE_ID_PREFIX: com.example
+        MARKETING_VERSION: "0.11.0"
+        CURRENT_PROJECT_VERSION: "30"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/PocketAlbumMessages/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Sources/PocketAlbumMessages/PocketAlbumMessages.entitlements
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: MessagesIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: -O
+
   # Gegenstück zu ImmichMacTests für den iOS-Client: Tests/ImmichMacTests hängt
   # am Mac-Target und erreicht Sources/ImmichPhone strukturell nicht. Ohne
   # diesen Target müsste iOS-eigene Logik nach Sources/Shared wandern, nur um
@@ -282,6 +410,7 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Tests/ImmichPhoneTests
+      - path: Sources/PocketAlbumMessages/MessagesThumbnailLoader.swift
     dependencies:
       - target: ImmichPhone
     settings:

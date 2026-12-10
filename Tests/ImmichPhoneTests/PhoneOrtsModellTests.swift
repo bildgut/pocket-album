@@ -25,20 +25,19 @@ private func einLandServer(mitschnitt: OrteMitschnitt) -> OrteMockURLProtocol.Ha
 /// mittendrin einen zweiten `aktualisieren`- oder `erscheint`-Aufruf zu starten, ohne
 /// die Suite unnötig zu verlangsamen. Alles andere (Zählung, jüngstes Foto) antwortet
 /// sofort, damit der restliche Aufbau schnell fertig wird.
-private func langsamerLandServer(land: String, mitschnitt: OrteMitschnitt) -> OrteMockURLProtocol.Handler {
+private func langsamerLandServer(land: String, mitschnitt: OrteMitschnitt) -> OrteMockURLProtocol.DelayedHandler {
     { request, koerper in
         mitschnitt.merke(request, koerper)
         switch request.url?.path {
         case "/api/search/suggestions":
-            guard OrteMockURLProtocol.query(request, "type") == "country" else { return (200, Data("[]".utf8)) }
-            Thread.sleep(forTimeInterval: 0.3)
-            return (200, Data(#"["\#(land)"]"#.utf8))
+            guard OrteMockURLProtocol.query(request, "type") == "country" else { return (0, 200, Data("[]".utf8)) }
+            return (0.3, 200, Data(#"["\#(land)"]"#.utf8))
         case "/api/search/statistics":
-            return (200, Data(#"{"total":10}"#.utf8))
+            return (0, 200, Data(#"{"total":10}"#.utf8))
         case "/api/search/metadata":
-            return (200, OrteMockURLProtocol.seiteJSON([]))
+            return (0, 200, OrteMockURLProtocol.seiteJSON([]))
         default:
-            return (404, Data())
+            return (0, 404, Data())
         }
     }
 }
@@ -46,12 +45,12 @@ private func langsamerLandServer(land: String, mitschnitt: OrteMitschnitt) -> Or
 /// Wie `langsamerLandServer`, meldet aber am Ende jeder Anfrage einen Fehler — für
 /// einen Aufbau, der erst nach einer Weile scheitert (der alte Server im
 /// Serverwechsel-Test).
-private func langsamerFehlschlagenderServer() -> OrteMockURLProtocol.Handler {
+private func langsamerFehlschlagenderServer() -> OrteMockURLProtocol.DelayedHandler {
     { request, _ in
         if request.url?.path == "/api/search/suggestions", OrteMockURLProtocol.query(request, "type") == "country" {
-            Thread.sleep(forTimeInterval: 0.3)
+            return (0.3, 404, Data())
         }
-        return (404, Data())
+        return (0, 404, Data())
     }
 }
 
@@ -77,20 +76,22 @@ private final class Vollzugsmelder: @unchecked Sendable {
 /// Jahres-/Städte-Suche (kein `withPeople`) antworten sofort, damit der Test sicher
 /// mitten im Personendurchlauf steht, wenn er den Server wechselt — nicht irgendwo
 /// in der schnellen Vorphase.
-private func personenLangsamerServer(mitschnitt: OrteMitschnitt, melder: Vollzugsmelder) -> OrteMockURLProtocol.Handler {
+private func personenLangsamerServer(mitschnitt: OrteMitschnitt, melder: Vollzugsmelder) -> OrteMockURLProtocol.DelayedHandler {
     { request, koerper in
         mitschnitt.merke(request, koerper)
         switch request.url?.path {
         case "/api/search/statistics":
-            return (200, Data(#"{"total":50}"#.utf8))
+            return (0, 200, Data(#"{"total":50}"#.utf8))
         case "/api/search/metadata":
             if OrteMockURLProtocol.json(koerper)["withPeople"] as? Bool == true {
-                Thread.sleep(forTimeInterval: 0.5)
-                melder.melde()
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+                    melder.melde()
+                }
+                return (0.5, 200, OrteMockURLProtocol.seiteJSON([]))
             }
-            return (200, OrteMockURLProtocol.seiteJSON([]))
+            return (0, 200, OrteMockURLProtocol.seiteJSON([]))
         default:
-            return (200, Data("[]".utf8))
+            return (0, 200, Data("[]".utf8))
         }
     }
 }
@@ -346,7 +347,7 @@ struct PhoneOrtsModellTests {
     @Test("Neu einlesen während eines laufenden Aufbaus verwirft die alten Städtezahlen trotzdem")
     func neuEinlesenWaehrendLaufendemAufbau() async throws {
         let mitschnitt = OrteMitschnitt()
-        OrteMockURLProtocol.registriere(host: host, langsamerLandServer(land: "Greece", mitschnitt: mitschnitt))
+        OrteMockURLProtocol.registriereVerzoegert(host: host, langsamerLandServer(land: "Greece", mitschnitt: mitschnitt))
         defer { OrteMockURLProtocol.entferne(host: host) }
 
         let s = speicher()
@@ -381,7 +382,7 @@ struct PhoneOrtsModellTests {
     func serverwechselWaehrendAufbau() async throws {
         let hostA = "orte-modell-wechsel-a.test"
         let hostB = "orte-modell-wechsel-b.test"
-        OrteMockURLProtocol.registriere(host: hostA, langsamerLandServer(land: "Japan", mitschnitt: OrteMitschnitt()))
+        OrteMockURLProtocol.registriereVerzoegert(host: hostA, langsamerLandServer(land: "Japan", mitschnitt: OrteMitschnitt()))
         OrteMockURLProtocol.registriere(host: hostB, einLandServer(mitschnitt: OrteMitschnitt()))
         defer {
             OrteMockURLProtocol.entferne(host: hostA)
@@ -410,7 +411,7 @@ struct PhoneOrtsModellTests {
     func fehlschlagAlterServerKeinFehlerBeimNeuen() async throws {
         let hostA = "orte-modell-fehler-a.test"
         let hostB = "orte-modell-fehler-b.test"
-        OrteMockURLProtocol.registriere(host: hostA, langsamerFehlschlagenderServer())
+        OrteMockURLProtocol.registriereVerzoegert(host: hostA, langsamerFehlschlagenderServer())
         OrteMockURLProtocol.registriere(host: hostB, einLandServer(mitschnitt: OrteMitschnitt()))
         defer {
             OrteMockURLProtocol.entferne(host: hostA)
@@ -452,7 +453,7 @@ struct PhoneOrtsModellTests {
         let hostB = "orte-modell-personen-b.test"
         let mitschnitt = OrteMitschnitt()
         let melder = Vollzugsmelder()
-        OrteMockURLProtocol.registriere(host: hostA, personenLangsamerServer(mitschnitt: mitschnitt, melder: melder))
+        OrteMockURLProtocol.registriereVerzoegert(host: hostA, personenLangsamerServer(mitschnitt: mitschnitt, melder: melder))
         defer { OrteMockURLProtocol.entferne(host: hostA) }
 
         let s = speicher()
@@ -492,7 +493,7 @@ struct PhoneOrtsModellTests {
         // Katalog): Nichts außer der Wache kann `aufbauFehler` noch auf `nil` halten.
         let hostA = "orte-modell-fehlerstill-a.test"
         let hostB = "orte-modell-fehlerstill-b.test"
-        OrteMockURLProtocol.registriere(host: hostA, langsamerFehlschlagenderServer())
+        OrteMockURLProtocol.registriereVerzoegert(host: hostA, langsamerFehlschlagenderServer())
         defer { OrteMockURLProtocol.entferne(host: hostA) }
 
         let clientA = OrteMockURLProtocol.client(host: hostA)
@@ -584,7 +585,7 @@ struct PhoneOrtsModellTests {
         // aufhält, sobald das neue Konto erschienen ist.
         let host = "orte-modell-abmelden-aufbau.test"
         let mitschnitt = OrteMitschnitt()
-        OrteMockURLProtocol.registriere(host: host, langsamerLandServer(land: "Japan", mitschnitt: mitschnitt))
+        OrteMockURLProtocol.registriereVerzoegert(host: host, langsamerLandServer(land: "Japan", mitschnitt: mitschnitt))
         defer { OrteMockURLProtocol.entferne(host: host) }
 
         let s = speicher()

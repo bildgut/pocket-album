@@ -28,15 +28,16 @@ enum PhoneAlbumDetailState {
 struct PhoneAlbumGridEintrag: Identifiable, Hashable {
     let id: String
     let isVideo: Bool
-    /// Rohform des Servers (`"HH:MM:SS.mmm"`), gekürzt erst in der Anzeige —
-    /// siehe `VideoDuration.kurzform`.
+    /// Rohform des Servers (`"HH:MM:SS.mmm"`), gekürzt einmal vorab in `dauerKurz`.
     let duration: String?
+    let dauerKurz: String?
     let isFavorite: Bool
 
     init(id: String, isVideo: Bool = false, duration: String? = nil, isFavorite: Bool = false) {
         self.id = id
         self.isVideo = isVideo
         self.duration = duration
+        self.dauerKurz = isVideo ? VideoDuration.kurzform(duration) : nil
         self.isFavorite = isFavorite
     }
 
@@ -74,15 +75,22 @@ struct PhoneAlbumDetailView: View {
     var offline: PhoneOfflineModel
 
     @Environment(ConnectionManager.self) private var connection
+    @Environment(PhoneViewerHost.self) private var viewerHost: PhoneViewerHost?
     @Environment(\.modelContext) private var modelContext
 
     @State private var state: PhoneAlbumDetailState = .laedt
-    @State private var praesentierterStartindex: PhoneAssetStartIndex?
+    @State private var geladeneAssets: [String: Asset] = [:]
+    @State private var scrollerSections: [PhoneDateScrollerSection] = []
+    @State private var scrollerRevision = 0
+    @State private var pinch = PhoneGridPinchModel()
+    @State private var zoomSources = PhoneViewerZoomSources()
+    @State private var scrollObserver = PhoneScrollObserver()
+    @State private var prefetcher = PhoneGridPrefetcher()
     @State private var zeigtDiashow = false
     /// Gesetzt, solange das Blatt „Offline speichern“ offen ist.
     @State private var offlineBlattAlbum: Album?
-
-    private let columns = PhoneRasterSpalten.fotos
+    @State private var collageAuswahl = PhoneCollageAuswahl()
+    @State private var collageAnfrage: PhoneCollageAnfrage?
 
     private var badge: OfflineBadge { offline.badge(for: album.id) }
 
@@ -117,34 +125,100 @@ struct PhoneAlbumDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                header
-                if zeigtUnvollstaendig {
-                    HStack(spacing: 8) {
-                        // Immer eine Variable, nie ein Literal — SwiftUI parst
-                        // Text-Literale als Markdown (siehe `PhoneAlbumTile`).
-                        Text(wartetAufWLAN ? Self.wartetText : Self.unvollstaendigText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        // „Jetzt laden“ gibt nur **dieses** Album für Mobilfunk frei;
-                        // „Erneut versuchen“ achtet weiter auf die Wahl jedes Albums.
-                        Button(wartetAufWLAN ? Self.jetztLadenText : Self.erneutText) {
-                            stosseLaufAn(mobilfunkFreigeben: wartetAufWLAN)
+        ScrollViewReader { scrollProxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    header
+                    if zeigtUnvollstaendig {
+                        HStack(spacing: 8) {
+                            // Immer eine Variable, nie ein Literal — SwiftUI parst
+                            // Text-Literale als Markdown (siehe `PhoneAlbumTile`).
+                            Text(wartetAufWLAN ? Self.wartetText : Self.unvollstaendigText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            // „Jetzt laden“ gibt nur **dieses** Album für Mobilfunk frei;
+                            // „Erneut versuchen“ achtet weiter auf die Wahl jedes Albums.
+                            Button(wartetAufWLAN ? Self.jetztLadenText : Self.erneutText) {
+                                stosseLaufAn(mobilfunkFreigeben: wartetAufWLAN)
+                            }
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(.borderless)
                         }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.borderless)
+                        .padding(.horizontal, 16)
                     }
-                    .padding(.horizontal, 16)
+                    content(for: state)
                 }
-                content(for: state)
+            }
+            .onScrollGeometryChange(for: PhoneScrollMetrics.self) { geo in
+                PhoneScrollMetrics(
+                    offsetY: geo.contentOffset.y + geo.contentInsets.top,
+                    viewportHeight: geo.containerSize.height,
+                    width: geo.containerSize.width
+                )
+            } action: { _, newValue in
+                if scrollObserver.metrics != newValue {
+                    scrollObserver.metrics = newValue
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .named(PhoneViewerZoomSources.coordinateSpaceName)).minY
+            } action: { minY in
+                if scrollObserver.viewportMinY != minY {
+                    scrollObserver.viewportMinY = minY
+                }
+            }
+            .onScrollPhaseChange { _, newPhase in
+                let scrolling = newPhase != .idle
+                if scrollObserver.isScrolling != scrolling {
+                    scrollObserver.isScrolling = scrolling
+                }
+            }
+            .phoneGridPinch(pinch, scrollProxy: scrollProxy, zoomSources: zoomSources)
+            .overlay {
+                PhoneDateScrollerOverlay(
+                    scrollObserver: scrollObserver,
+                    sections: scrollerSections,
+                    sectionsRevision: scrollerRevision,
+                    columns: pinch.columns,
+                    headerHeightOverride: 0,
+                    flows: true,
+                    zoomSources: zoomSources,
+                    hostBounds: viewerHost?.hostBounds ?? .zero,
+                    onJump: { target in
+                        scrollProxy.scrollTo(target.tileId, anchor: target.anchor)
+                    }
+                )
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .overlay(alignment: .bottom) {
+            PhoneCollageOverlayPill(auswahl: collageAuswahl) {
+                let inputs = bentoInputs(fuer: collageAuswahl.gewaehlteIds)
+                collageAnfrage = PhoneCollageAnfrage(
+                    photos: inputs,
+                    albumTitle: PhoneAlbumSections.anzeigename(fuer: album)
+                )
+            }
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: collageAuswahl.istAktiv)
         .task(id: album.id) {
             await load()
         }
+        .fullScreenCover(item: $collageAnfrage) { anfrage in
+            if let apiClient = connection.apiClient {
+                PhoneBentoCollageSheet(
+                    photos: anfrage.photos,
+                    albumTitle: anfrage.albumTitle,
+                    apiClient: apiClient,
+                    onDone: { collageAuswahl.beende() },
+                    onPhotosChanged: { collageAuswahl.sync(ids: $0) }
+                )
+            }
+        }
         .offlineBlatt(album: $offlineBlattAlbum, offline: offline)
+        .onDisappear {
+            prefetcher.stop()
+        }
         // Wie in `PhoneAlbumGridView`: `syncOfflineAlbums` kann zurückkehren,
         // ohne `OfflineSyncProgress.isActive` je auf `true` zu setzen (getaktete
         // Verbindung, laufender Lauf, nichts zu laden). Ohne dieses `.onAppear`
@@ -152,16 +226,6 @@ struct PhoneAlbumDetailView: View {
         // dieser Ansicht stehen, auch wenn ein Lauf inzwischen still fertig wurde.
         .onAppear {
             offline.refresh(context: modelContext)
-        }
-        .fullScreenCover(item: $praesentierterStartindex) { start in
-            if case .assets(let eintraege) = state {
-                PhoneAssetView(
-                    eintraege: eintraege,
-                    start: start.index,
-                    onGeloescht: { entferne(assetId: $0) },
-                    onFavoritGeaendert: { setzeFavorit(assetId: $0, ist: $1) }
-                )
-            }
         }
     }
 
@@ -320,18 +384,120 @@ struct PhoneAlbumDetailView: View {
 
     @ViewBuilder
     private func grid(eintraege: [PhoneAlbumGridEintrag]) -> some View {
+        let columns = PhoneRasterSpalten.gridItems(columns: pinch.columns, spacing: 2)
+        let apiClient = connection.apiClient
+        let pipeline = connection.imagePipeline ?? .shared
+        let connState = connection.state
         LazyVGrid(columns: columns, spacing: 2) {
-            ForEach(Array(eintraege.enumerated()), id: \.offset) { index, eintrag in
-                Button {
-                    praesentierterStartindex = PhoneAssetStartIndex(index: index)
-                } label: {
-                    PhoneGridTile(eintrag: eintrag)
+            ForEach(Array(eintraege.enumerated()), id: \.element.id) { index, eintrag in
+                let auswahlNummer = collageAuswahl.istAktiv ? collageAuswahl.nummer(fuer: eintrag.id) : nil
+                PhoneGridTile(
+                    eintrag: eintrag,
+                    thumbnailURL: apiClient?.thumbnailURL(assetId: eintrag.id, size: .thumbnail),
+                    pipeline: pipeline,
+                    connectionState: connState
+                )
+                .opacity((collageAuswahl.istAktiv && eintrag.isVideo) ? 0.35 : 1.0)
+                .overlay {
+                    if collageAuswahl.istAktiv, auswahlNummer != nil {
+                        Color.black.opacity(0.18)
+                    }
                 }
-                .buttonStyle(.plain)
+                .overlay(alignment: .topTrailing) {
+                    if collageAuswahl.istAktiv && !eintrag.isVideo {
+                        if let nummer = auswahlNummer {
+                            let label = "\(nummer)"
+                            Text(label)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(Marke.akzent, in: Circle())
+                                .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                                .padding(5)
+                        } else {
+                            Circle()
+                                .stroke(.white.opacity(0.85), lineWidth: 1.5)
+                                .background(Circle().fill(.black.opacity(0.18)))
+                                .frame(width: 20, height: 20)
+                                .padding(6)
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if collageAuswahl.istAktiv {
+                        guard !eintrag.isVideo else { return }
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            collageAuswahl.toggle(eintrag: eintrag)
+                        }
+                        PhoneCollageHaptik.auswahlGeaendert()
+                    } else {
+                        viewerHost?.open(
+                            eintraege: eintraege,
+                            startIndex: index,
+                            zoomSources: zoomSources,
+                            apiClient: apiClient,
+                            pipeline: pipeline,
+                            onGeloescht: { entferne(assetId: $0) },
+                            onFavoritGeaendert: { setzeFavorit(assetId: $0, ist: $1) }
+                        )
+                    }
+                }
+                .onLongPressGesture(minimumDuration: 0.35) {
+                    guard connection.apiClient != nil, !eintrag.isVideo else { return }
+                    if !collageAuswahl.istAktiv {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            if collageAuswahl.starteMit(eintrag: eintrag) {
+                                PhoneCollageHaptik.startAuswahl()
+                            }
+                        }
+                    } else if collageAuswahl.waehleFallsNoetig(eintrag: eintrag) {
+                        PhoneCollageHaptik.auswahlGeaendert()
+                    }
+                }
+                .id(eintrag.id)
+                .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(PhoneGridTile.beschriftung(fuer: eintrag))
+                .onAppear {
+                    guard let apiClient, !connState.isOffline else { return }
+                    prefetcher.prefetchAhead(
+                        around: index,
+                        entries: eintraege,
+                        apiClient: apiClient,
+                        pipeline: pipeline
+                    )
+                }
             }
         }
         .padding(.horizontal, 2)
+        .animation(.smooth(duration: 0.22), value: pinch.columns)
+        .environment(zoomSources)
+    }
+
+    private func bentoInputs(fuer ids: [String]) -> [BentoPhotoInput] {
+        let cachedAssets = OfflineDownloadManager.fetchCachedAssets(ids: ids, in: modelContext)
+        let cachedById = Dictionary(cachedAssets.map { ($0.assetId, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.map { id in
+            if let asset = geladeneAssets[id] {
+                return BentoPhotoInput(asset: asset)
+            }
+            if let cached = cachedById[id] {
+                return BentoPhotoInput(
+                    id: id,
+                    aspectRatio: BentoPhotoInput.normalizedAspectRatio(
+                        width: cached.width,
+                        height: cached.height,
+                        orientation: nil
+                    ),
+                    city: cached.city,
+                    state: cached.state,
+                    country: cached.country,
+                    localDateTime: nil,
+                    fileCreatedAt: cached.fileCreatedAt
+                )
+            }
+            return BentoPhotoInput(id: id)
+        }
     }
 
     private func load() async {
@@ -344,7 +510,24 @@ struct PhoneAlbumDetailView: View {
         }
         do {
             let assets = try await apiClient.getAlbumAssets(albumId: album.id)
-            state = assets.isEmpty ? .leer : .assets(assets.map(PhoneAlbumGridEintrag.init(asset:)))
+            geladeneAssets = Dictionary(assets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            if assets.isEmpty {
+                scrollerSections = []
+                scrollerRevision &+= 1
+                state = .leer
+            } else {
+                let prepared = await Task.detached(priority: .userInitiated) {
+                    let eintraege = assets.map(PhoneAlbumGridEintrag.init(asset:))
+                    let sections = PhoneDateScrollerMetrics.albumSections(
+                        from: assets.map { (id: $0.id, dateString: $0.localDateTime ?? $0.fileCreatedAt) }
+                    )
+                    return (eintraege, sections)
+                }.value
+                guard !Task.isCancelled else { return }
+                scrollerSections = prepared.1
+                scrollerRevision &+= 1
+                state = .assets(prepared.0)
+            }
         } catch {
             loadFromCache(fehlermeldung: error.localizedDescription)
         }
@@ -356,57 +539,51 @@ struct PhoneAlbumDetailView: View {
             predicate: #Predicate<CachedAlbum> { $0.albumId == albumId }
         )
         guard let cached = try? modelContext.fetch(descriptor).first, !cached.assetIds.isEmpty else {
-            // Kein Netz UND nichts im Cache: bei einem echten Fehler ist das
-            // ein Fehlerzustand, im schlichten Offline-Fall (Server nicht
-            // erreichbar, Album nie gepinnt) ist "leer" die ehrlichere
-            // Beschreibung — der Nutzer hat sich fürs Offline-Stöbern
-            // entschieden, das ist kein Absturz.
+            scrollerSections = []
+            scrollerRevision &+= 1
             state = fehlermeldung.map { .fehler($0) } ?? .leer
             return
         }
-        state = .assets(eintraege(fuer: cached.assetIds))
+        let geladen = eintraegeUndSektionen(fuer: cached.assetIds)
+        scrollerSections = geladen.sections
+        scrollerRevision &+= 1
+        state = .assets(geladen.eintraege)
     }
 
     /// Offline-Pfad: `CachedAlbum` vermerkt nur die Reihenfolge der IDs, den
-    /// Medientyp hält `CachedAsset`. Ein Nachschlagen in einem Rutsch, statt je
-    /// Kachel einer — was nicht im Cache liegt, gilt als Foto: Ein Abzeichen
-    /// zu setzen, ohne den Typ zu kennen, wäre eine Behauptung, das Weglassen
-    /// ist nur eine fehlende Auszeichnung.
-    private func eintraege(fuer ids: [String]) -> [PhoneAlbumGridEintrag] {
-        let descriptor = FetchDescriptor<CachedAsset>(
-            predicate: #Predicate<CachedAsset> { ids.contains($0.assetId) }
-        )
-        guard let cachedAssets = try? modelContext.fetch(descriptor) else {
-            return ids.map { PhoneAlbumGridEintrag(id: $0) }
-        }
-        let nachTyp = Dictionary(
-            cachedAssets.map { ($0.assetId, ($0.type, $0.duration, $0.isFavorite)) },
+    /// Medientyp hält `CachedAsset`. Gebündeltes Nachschlagen in 500er-Paketen.
+    private func eintraegeUndSektionen(
+        fuer ids: [String]
+    ) -> (eintraege: [PhoneAlbumGridEintrag], sections: [PhoneDateScrollerSection]) {
+        let cachedAssets = OfflineDownloadManager.fetchCachedAssets(ids: ids, in: modelContext)
+        let nachId = Dictionary(
+            cachedAssets.map { ($0.assetId, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        return ids.map { id in
-            guard let (typ, dauer, favorit) = nachTyp[id] else { return PhoneAlbumGridEintrag(id: id) }
+        let eintraege = ids.map { id in
+            guard let cached = nachId[id] else { return PhoneAlbumGridEintrag(id: id) }
             return PhoneAlbumGridEintrag(
                 id: id,
-                isVideo: typ == AssetType.video.rawValue,
-                duration: dauer,
-                isFavorite: favorit
+                isVideo: cached.type == AssetType.video.rawValue,
+                duration: cached.duration,
+                isFavorite: cached.isFavorite
             )
         }
+        let sections = PhoneDateScrollerMetrics.albumSections(
+            from: ids.map { id in (id: id, dateString: nachId[id]?.fileCreatedAt) }
+        )
+        return (eintraege, sections)
     }
 
-    /// Ein im Einzelbild in den Papierkorb gelegtes Asset verschwindet hier
-    /// sofort aus dem Raster.
-    ///
-    /// **Warum ein Rückruf und keine Benachrichtigung:** Auf dem Telefon gibt es
-    /// (Stand PR 2b) weder `SyncEngine` noch die `.assetsDidChange`-Verdrahtung
-    /// des Mac-Clients — eine Notification hätte hier gar keinen Empfänger, sie
-    /// müsste erst einen bekommen. Und der einzige Interessent ist ohnehin genau
-    /// die Ansicht, die das Einzelbild geöffnet hat: Sie hält die Liste, aus der
-    /// das Asset fallen soll. Ein direkter Rückruf sagt das, eine Notification
-    /// verstreute es über den Prozess.
     private func entferne(assetId: String) {
         guard case .assets(var liste) = state else { return }
         liste.removeAll { $0.id == assetId }
+        scrollerSections = scrollerSections.compactMap { section in
+            let remaining = section.assetIds.filter { $0 != assetId }
+            guard !remaining.isEmpty else { return nil }
+            return PhoneDateScrollerSection(id: section.id, bucket: section.bucket, assetIds: remaining)
+        }
+        scrollerRevision &+= 1
         // `.leer` statt einer leeren `.assets`-Liste, damit der Leerzustand
         // greift, den `content(for:)` ohnehin schon zeichnet.
         state = liste.isEmpty ? .leer : .assets(liste)

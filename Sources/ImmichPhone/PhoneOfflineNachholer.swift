@@ -9,11 +9,14 @@ import UIKit
 /// auf WLAN beobachtet der ``OfflineDownloadManager`` selbst, sobald er hier
 /// einmal Container und Client bekommen hat.
 struct PhoneOfflineNachholer: ViewModifier {
+    static let startVerzoegerung: Duration = .seconds(2.5)
+
     let connection: ConnectionManager
     let container: ModelContainer
     @Environment(\.scenePhase) private var phase
     @State private var lebensdauer = PhoneHintergrundLebensdauer()
     @State private var thumbnails = PhoneOfflineThumbnailWaermer()
+    @State private var nachholTask: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
@@ -22,11 +25,17 @@ struct PhoneOfflineNachholer: ViewModifier {
             // (Gerätebefund 26.10.2026). Geladene Dateien bleiben liegen; beim
             // Wiederverbinden entsteht ein neuer Client, und der `.task` oben stößt an.
             .onChange(of: connection.state.isOffline) { _, offline in
-                if offline { Task { await OfflineDownloadManager.shared.cancel(grund: "Offline") } }
+                if offline {
+                    nachholTask?.cancel()
+                    nachholTask = nil
+                    Task { await OfflineDownloadManager.shared.cancel(grund: "Offline") }
+                }
             }
             .onChange(of: phase) { _, neu in
                 if neu == .active { stosseAn() }
                 if neu == .background {
+                    nachholTask?.cancel()
+                    nachholTask = nil
                     PhoneHintergrundDienst.shared.planeNaechsteLaeufe()
                 }
                 lebensdauer.phasenWechsel(
@@ -42,6 +51,10 @@ struct PhoneOfflineNachholer: ViewModifier {
                     thumbnails.waerme(connection: connection, container: container)
                 }
             }
+            .onDisappear {
+                nachholTask?.cancel()
+                nachholTask = nil
+            }
     }
 
     /// Solange ein Lauf im Vordergrund lädt, dunkelt das Gerät nicht ab: Die Sperre
@@ -53,12 +66,21 @@ struct PhoneOfflineNachholer: ViewModifier {
 
     private func stosseAn() {
         guard !AppEnvironment.isRunningTests, connection.state.isConnected,
-              let client = connection.apiClient else { return }
+              connection.apiClient != nil else { return }
+        nachholTask?.cancel()
         let c = container
-        Task { await OfflineDownloadManager.shared.nachholen(container: c, apiClient: client) }
-        // Auch ohne Lauf (Cooldown): Vermerke von vor diesem Vorwärmer haben noch
-        // keine Thumbnails im Cache.
-        thumbnails.waerme(connection: connection, container: container)
+        // Kurz warten, damit der initiale Foto-Feed und die Albenliste beim Start
+        // Vorrang gegenüber der Hintergrund-/Offline-Auflösung haben.
+        nachholTask = Task {
+            try? await Task.sleep(for: Self.startVerzoegerung)
+            guard !Task.isCancelled,
+                  connection.state.isConnected,
+                  let activeClient = connection.apiClient else { return }
+            await OfflineDownloadManager.shared.nachholen(container: c, apiClient: activeClient)
+            // Auch ohne Lauf (Cooldown): Vermerke von vor diesem Vorwärmer haben noch
+            // keine Thumbnails im Cache.
+            thumbnails.waerme(connection: connection, container: c)
+        }
     }
 }
 

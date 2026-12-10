@@ -62,6 +62,38 @@ struct KeyRechteTests {
         rechte.uebernimmMeldung(["asset.read"])
         #expect(!rechte.darf(KeyRechte.favorit))
     }
+
+    @Test("Capabilities leiten sich konsistent aus den Konstanten ab")
+    func capabilities() {
+        let standard = KeyRechte()
+        #expect(standard.gemeldet == nil)
+        #expect(standard.canUpdateAssets)
+        #expect(standard.canDeleteAssets)
+        #expect(standard.canUploadAssets)
+        #expect(standard.canManageAlbums)
+        #expect(standard.canCreateAlbums)
+        #expect(standard.canDeleteAlbums)
+        #expect(standard.canModifyAlbumAssets)
+        #expect(standard.canCreateSharedLinks)
+        #expect(standard.canCreateStacks)
+
+        let begrenzt = KeyRechte(gemeldet: [
+            KeyRechte.upload,
+            KeyRechte.albumCreate,
+            KeyRechte.albumAssetCreate,
+            KeyRechte.sharedLinkCreate,
+            KeyRechte.stackCreate,
+            KeyRechte.personRead
+        ])
+        #expect(begrenzt.canUploadAssets)
+        #expect(begrenzt.canManageAlbums)
+        #expect(begrenzt.canCreateAlbums)
+        #expect(!begrenzt.canDeleteAlbums)
+        #expect(!begrenzt.canModifyAlbumAssets)
+        #expect(begrenzt.canCreateSharedLinks)
+        #expect(begrenzt.canCreateStacks)
+        #expect(begrenzt.darf(KeyRechte.personRead))
+    }
 }
 
 @Suite("KeyRechteSpeicher", .serialized)

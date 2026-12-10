@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import Dispatch
 
 /// Baut die 3D-LUT (`CIColorCubeWithColorSpace`-Format) für den Farbmischer.
 ///
@@ -15,6 +16,24 @@ enum HSLColorCube {
     /// Zentren der 8 Bänder in Grad, Reihenfolge = `HSLBandID.allCases`.
     static let bandCenters: [Double] = HSLBandID.allCases.map(\.hueDegrees)
 
+    private static let bandPrevWidths: [Double] = (0 ..< bandCenters.count).map { i in
+        let prev = bandCenters[(i + bandCenters.count - 1) % bandCenters.count]
+        var d = bandCenters[i] - prev
+        if d <= 0 { d += 360 }
+        return d
+    }
+
+    private static let bandNextWidths: [Double] = (0 ..< bandCenters.count).map { i in
+        let next = bandCenters[(i + 1) % bandCenters.count]
+        var d = next - bandCenters[i]
+        if d <= 0 { d += 360 }
+        return d
+    }
+
+    private struct SendableFloatBuffer: @unchecked Sendable {
+        let base: UnsafeMutablePointer<Float>
+    }
+
     // MARK: - LUT
 
     /// RGBA-Float-Würfel für `CIColorCubeWithColorSpace` (dimension³ × 4 Floats).
@@ -22,22 +41,48 @@ enum HSLColorCube {
         let dim = max(2, dimension)
         var cube = [Float](repeating: 0, count: dim * dim * dim * 4)
         let bands = HSLBandID.allCases.map { mixer[$0] }
+        let last = Double(dim - 1)
 
-        var offset = 0
-        for b in 0 ..< dim {
-            let bf = Double(b) / Double(dim - 1)
-            for g in 0 ..< dim {
-                let gf = Double(g) / Double(dim - 1)
-                for r in 0 ..< dim {
-                    let rf = Double(r) / Double(dim - 1)
-                    let (or_, og, ob) = okLab
-                        ? adjustOkLab(r: rf, g: gf, b: bf, bands: bands)
-                        : adjust(r: rf, g: gf, b: bf, bands: bands)
-                    cube[offset]     = Float(or_)
-                    cube[offset + 1] = Float(og)
-                    cube[offset + 2] = Float(ob)
-                    cube[offset + 3] = 1
-                    offset += 4
+        if dim >= 16 {
+            cube.withUnsafeMutableBufferPointer { buf in
+                let sendableBuf = SendableFloatBuffer(base: buf.baseAddress!)
+                DispatchQueue.concurrentPerform(iterations: dim) { b in
+                    let base = sendableBuf.base
+                    let bf = Double(b) / last
+                    var offset = b * dim * dim * 4
+                    for g in 0 ..< dim {
+                        let gf = Double(g) / last
+                        for r in 0 ..< dim {
+                            let rf = Double(r) / last
+                            let (or_, og, ob) = okLab
+                                ? adjustOkLab(r: rf, g: gf, b: bf, bands: bands)
+                                : adjust(r: rf, g: gf, b: bf, bands: bands)
+                            base[offset]     = Float(or_)
+                            base[offset + 1] = Float(og)
+                            base[offset + 2] = Float(ob)
+                            base[offset + 3] = 1
+                            offset += 4
+                        }
+                    }
+                }
+            }
+        } else {
+            var offset = 0
+            for b in 0 ..< dim {
+                let bf = Double(b) / last
+                for g in 0 ..< dim {
+                    let gf = Double(g) / last
+                    for r in 0 ..< dim {
+                        let rf = Double(r) / last
+                        let (or_, og, ob) = okLab
+                            ? adjustOkLab(r: rf, g: gf, b: bf, bands: bands)
+                            : adjust(r: rf, g: gf, b: bf, bands: bands)
+                        cube[offset]     = Float(or_)
+                        cube[offset + 1] = Float(og)
+                        cube[offset + 2] = Float(ob)
+                        cube[offset + 3] = 1
+                        offset += 4
+                    }
                 }
             }
         }
@@ -51,20 +96,19 @@ enum HSLColorCube {
     static func adjust(r: Double, g: Double, b: Double, bands: [HSLBand]) -> (Double, Double, Double) {
         var (h, s, l) = rgbToHSL(r: r, g: g, b: b)
 
-        let weights = bandWeights(hueDegrees: h)
         // Neutralschutz: unbunte Pixel (Grau, fast-Grau) bleiben unangetastet.
         let chromaGate = smoothstep(edge0: 0.02, edge1: 0.15, x: s)
+        guard chromaGate > 0 else { return (r, g, b) }
 
-        var hueShift = 0.0
-        var satGain = 0.0
-        var lumShift = 0.0
-        for (i, band) in bands.enumerated() {
-            let w = weights[i] * chromaGate
-            guard w != 0 else { continue }
-            hueShift += w * (band.hue / 100) * 30
-            satGain  += w * (band.sat / 100) * 0.6
-            lumShift += w * (band.lum / 100) * 0.25
-        }
+        let (hueShift, satGain, lumShift) = accumulateBandShifts(
+            hueDegrees: h,
+            narrowOrange: false,
+            bands: bands,
+            chromaGate: chromaGate,
+            hueScale: 30.0 / 100.0,
+            satScale: 0.6 / 100.0,
+            lumScale: 0.25 / 100.0
+        )
 
         h = (h + hueShift).truncatingRemainder(dividingBy: 360)
         if h < 0 { h += 360 }
@@ -79,24 +123,23 @@ enum HSLColorCube {
     /// bewahrt die empfundene Helligkeit, schützt Hauttöne durch engere Orange/Gelb-Bänder
     /// und projiziert Überschreitungen ins Display-P3-Gamut statt hart zu clampen.
     static func adjustOkLab(r: Double, g: Double, b: Double, bands: [HSLBand]) -> (Double, Double, Double) {
-        let (h, _, _) = rgbToHSL(r: r, g: g, b: b)
         let lab = OkLab.fromEncodedP3(r: r, g: g, b: b)
         let chroma = hypot(lab.a, lab.b)
         guard chroma > 1e-5 else { return (r, g, b) }
 
         let chromaGate = smoothstep(edge0: 0.008, edge1: 0.045, x: chroma)
-        let weights = bandWeights(hueDegrees: h, narrowOrange: true)
+        guard chromaGate > 0 else { return (r, g, b) }
 
-        var hueShiftRad = 0.0
-        var satGain = 0.0
-        var lumShift = 0.0
-        for (i, band) in bands.enumerated() {
-            let w = weights[i] * chromaGate
-            guard w != 0 else { continue }
-            hueShiftRad += w * (band.hue / 100.0) * (22.0 * .pi / 180.0)
-            satGain += w * (band.sat / 100.0) * 0.50
-            lumShift += w * (band.lum / 100.0) * 0.16
-        }
+        let (h, _, _) = rgbToHSL(r: r, g: g, b: b)
+        let (hueShiftRad, satGain, lumShift) = accumulateBandShifts(
+            hueDegrees: h,
+            narrowOrange: true,
+            bands: bands,
+            chromaGate: chromaGate,
+            hueScale: (22.0 * .pi / 180.0) / 100.0,
+            satScale: 0.50 / 100.0,
+            lumScale: 0.16 / 100.0
+        )
 
         guard hueShiftRad != 0 || satGain != 0 || lumShift != 0 else { return (r, g, b) }
 
@@ -121,6 +164,48 @@ enum HSLColorCube {
         return (min(1, max(0, clamped.r)), min(1, max(0, clamped.g)), min(1, max(0, clamped.b)))
     }
 
+    /// Allokationsfreie Gewichtsakkumulation für den heißen LUT-Pfad (ohne `[Double]`-Heap-Arrays).
+    private static func accumulateBandShifts(
+        hueDegrees: Double,
+        narrowOrange: Bool,
+        bands: [HSLBand],
+        chromaGate: Double,
+        hueScale: Double,
+        satScale: Double,
+        lumScale: Double
+    ) -> (hue: Double, sat: Double, lum: Double) {
+        var h = hueDegrees.truncatingRemainder(dividingBy: 360)
+        if h < 0 { h += 360 }
+
+        var weightSum = 0.0
+        var rawHue = 0.0
+        var rawSat = 0.0
+        var rawLum = 0.0
+
+        let count = min(bands.count, bandCenters.count)
+        for i in 0 ..< count {
+            var signed = h - bandCenters[i]
+            if signed > 180 { signed -= 360 }
+            if signed < -180 { signed += 360 }
+
+            let width = signed >= 0 ? bandNextWidths[i] : bandPrevWidths[i]
+            let effectiveWidth = (narrowOrange && (i == 1 || i == 2)) ? width * 0.8 : width
+            let d = abs(signed)
+            if d < effectiveWidth {
+                let w = 0.5 * (1 + cos(Double.pi * d / effectiveWidth))
+                weightSum += w
+                let band = bands[i]
+                rawHue += w * band.hue
+                rawSat += w * band.sat
+                rawLum += w * band.lum
+            }
+        }
+
+        guard weightSum > 0 else { return (0, 0, 0) }
+        let factor = chromaGate / weightSum
+        return (rawHue * factor * hueScale, rawSat * factor * satScale, rawLum * factor * lumScale)
+    }
+
     /// Raised-Cosine-Gewichte aller 8 Bänder für einen Farbton (Grad). Die Bandbreite
     /// reicht jeweils bis zu den Nachbarzentren; die Gewichte sind normiert (Summe 1,
     /// sofern überhaupt ein Band greift). Mit `narrowOrange` wird der Übergang um Orange/Gelb
@@ -129,33 +214,30 @@ enum HSLColorCube {
         var h = hueDegrees.truncatingRemainder(dividingBy: 360)
         if h < 0 { h += 360 }
 
-        let centers = bandCenters
-        var weights = [Double](repeating: 0, count: centers.count)
-        for (i, center) in centers.enumerated() {
-            // Vorzeichenbehafteter zirkulärer Abstand zum Bandzentrum (−180…+180)
-            var signed = h - center
+        let count = bandCenters.count
+        var weights = [Double](repeating: 0, count: count)
+        var sum = 0.0
+        for i in 0 ..< count {
+            var signed = h - bandCenters[i]
             if signed > 180 { signed -= 360 }
             if signed < -180 { signed += 360 }
 
-            // Bandbreite in dieser Richtung = Abstand zum jeweiligen Nachbarzentrum
-            let prev = centers[(i + centers.count - 1) % centers.count]
-            let next = centers[(i + 1) % centers.count]
-            var toPrev = center - prev
-            if toPrev <= 0 { toPrev += 360 }
-            var toNext = next - center
-            if toNext <= 0 { toNext += 360 }
-            let width = signed >= 0 ? toNext : toPrev
+            let width = signed >= 0 ? bandNextWidths[i] : bandPrevWidths[i]
             let effectiveWidth = (narrowOrange && (i == 1 || i == 2)) ? width * 0.8 : width
 
             let d = abs(signed)
             if d < effectiveWidth {
-                weights[i] = 0.5 * (1 + cos(Double.pi * d / effectiveWidth))
+                let w = 0.5 * (1 + cos(Double.pi * d / effectiveWidth))
+                weights[i] = w
+                sum += w
             }
         }
 
-        let sum = weights.reduce(0, +)
         guard sum > 0 else { return weights }
-        return weights.map { $0 / sum }
+        for i in 0 ..< count {
+            weights[i] /= sum
+        }
+        return weights
     }
 
     // MARK: - Farbraum-Helfer

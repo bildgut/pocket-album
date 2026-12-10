@@ -1,16 +1,40 @@
+import SwiftData
 import SwiftUI
 
-/// Der Reiter „Fotos": die ganze Mediathek als dreispaltiges Raster mit
-/// Tagesüberschriften, seitenweise nachgeladen.
+/// Steuerlogik, wann der Reiter „Fotos“ beim Kaltstart nahtlos die lokal
+/// vorgehaltenen „Letzte Tage offline“-Fotos statt eines Lade-Spinners zeigt.
+enum PhonePhotoFeedStartzustand {
+    static func zeigeLokaleVorschau(
+        istOffline: Bool,
+        zuletztTage: Int,
+        hatLokaleZuletztFotos: Bool,
+        feedLeer: Bool,
+        hatJeGeladen: Bool,
+        filter: PhoneFeedFilter
+    ) -> Bool {
+        if istOffline && zuletztTage > 0 { return true }
+        return !istOffline
+            && zuletztTage > 0
+            && hatLokaleZuletztFotos
+            && feedLeer
+            && !hatJeGeladen
+            && filter == .alle
+    }
+}
+
+/// Der Reiter „Fotos": die ganze Mediathek als dynamisches Fotoraster mit
+/// Tagesüberschriften, seitenweise nachgeladen, samt Pinch-Spaltenzahl,
+/// Liquid-Glass-Datumsscroller und In-Place-Einzelbild.
 ///
 /// Zeigt nur an — der Zustand (geladene Seiten, Fehler, „noch mehr da?") liegt
 /// in `PhonePhotoFeed`, das `PhoneRootView` als `@State` hält, damit ein
 /// Reiterwechsel weder Seiten noch Scrollposition verliert.
-///
-/// **Ausdrücklich kein Zeitleisten-Scrubber.** Der Nutzer hat das Feature am
-/// Mac zweimal abgelehnt (PRs #9–#11 verworfen); die Überschriften pro Tag sind
-/// die einzige Datumsorientierung hier.
 struct PhonePhotoFeedView: View {
+
+    private struct FeedLadeSchluessel: Equatable {
+        let basis: URL
+        let istOffline: Bool
+    }
 
     var feed: PhonePhotoFeed
 
@@ -20,7 +44,10 @@ struct PhonePhotoFeedView: View {
     let apiClient: ImmichAPIClient
 
     @Environment(ConnectionManager.self) private var connection
-    @State private var zeigtSwipe = false
+    @Environment(\.modelContext) private var modelContext
+    @State private var hatLokaleZuletztFotos = false
+    @State private var collageAuswahl = PhoneCollageAuswahl()
+    @State private var collageAnfrage: PhoneCollageAnfrage?
 
     /// Dieser Reiter lädt **ausschließlich** über `searchAssets` vom Server und
     /// hat keinen Cache — anders als das Albumraster, das aus SwiftData
@@ -30,21 +57,32 @@ struct PhonePhotoFeedView: View {
     /// erst anfragen und den Grund nennen.
     private var istOffline: Bool { connection.state.isOffline }
 
+    private var zeigtLokaleVorschau: Bool {
+        PhonePhotoFeedStartzustand.zeigeLokaleVorschau(
+            istOffline: istOffline,
+            zuletztTage: ZuletztOffline.tage(),
+            hatLokaleZuletztFotos: hatLokaleZuletztFotos,
+            feedLeer: feed.eintraege.isEmpty,
+            hatJeGeladen: feed.hatJeGeladen,
+            filter: feed.filter
+        )
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                // Ohne Netz und mit „Letzte Tage offline“: die Fotos, die auf dem
-                // Gerät liegen, statt nur „Offline“ — dafür gibt es die Funktion.
-                if istOffline, ZuletztOffline.tage() > 0 {
+                // Ohne Netz (und beim Kaltstart bis Seite 1 des Feeds eintrifft)
+                // nahtlos die lokal gespeicherten „Letzte Tage offline“-Fotos zeigen.
+                if zeigtLokaleVorschau {
                     PhoneZuletztInhalt()
                 } else {
-                    ScrollView {
-                        PhoneFeedRaster(feed: feed, apiClient: apiClient, istOffline: istOffline)
-                    }
-                    .overlay {
-                        if feed.abschnitte.isEmpty {
-                            leerzustand
-                        }
+                    PhoneFeedScrollContainer(
+                        feed: feed,
+                        apiClient: apiClient,
+                        istOffline: istOffline,
+                        auswahl: istOffline ? nil : collageAuswahl
+                    ) {
+                        leerzustand
                     }
                 }
             }
@@ -74,42 +112,57 @@ struct PhonePhotoFeedView: View {
                     filterUmschalter
                 }
             }
+            .overlay(alignment: .bottom) {
+                PhoneCollageOverlayPill(auswahl: collageAuswahl) {
+                    collageAnfrage = PhoneCollageAnfrage(
+                        photos: collageAuswahl.inputs(aus: feed),
+                        albumTitle: nil
+                    )
+                }
+            }
+            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: collageAuswahl.istAktiv)
             .refreshable {
                 await feed.ladeVonVorne(apiClient: apiClient)
             }
-            .toolbar {
-                if PhoneSwipeModus.istEinstiegSichtbar(rechte: connection.keyRechte, istOffline: istOffline) {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            zeigtSwipe = true
-                        } label: {
-                            Label(PhoneSwipeTexts.einstieg, systemImage: "rectangle.stack")
-                        }
-                    }
-                }
-            }
-            .fullScreenCover(isPresented: $zeigtSwipe) {
-                PhoneSwipeView(
+            .fullScreenCover(item: $collageAnfrage) { anfrage in
+                PhoneBentoCollageSheet(
+                    photos: anfrage.photos,
+                    albumTitle: anfrage.albumTitle,
                     apiClient: apiClient,
-                    rechte: connection.keyRechte,
-                    onGeloescht: { ids in
-                        Task { await feed.entferne(assetIds: Set(ids)) }
-                    }
+                    onDone: { collageAuswahl.beende() },
+                    onPhotosChanged: { collageAuswahl.sync(ids: $0) }
                 )
             }
         }
         .phoneOfflineProgressBanner()
-        // `id:` auf der Basis-URL, genau wie `PhoneRootView.task(id:)` für den
-        // `AlbumManager`: Ein Serverwechsel wirft die geladenen Seiten weg und
-        // holt Seite 1 vom neuen Server. `ladeFallsNoetig` ist ansonsten ein
-        // No-op — ein Reiterwechsel lädt nicht neu.
-        .task(id: apiClient.baseURL) {
-            // Offline gar nicht erst anfragen — siehe `istOffline`. Sonst
-            // stünde hier für die Dauer des Zeitlimits „Fotos werden geladen…"
-            // und danach eine englische Systemmeldung.
+        .onAppear {
+            pruefeLokalenCache()
+        }
+        .onChange(of: OfflineSyncProgress.shared.isActive) { _, aktiv in
+            if !aktiv {
+                pruefeLokalenCache()
+            }
+        }
+        // `id:` umfasst Basis-URL **und** Offline-Status, damit nach optimistischem
+        // Kaltstart sofort geladen wird, sobald `connection.state` auf `.connected` springt.
+        .task(id: FeedLadeSchluessel(basis: apiClient.baseURL, istOffline: istOffline)) {
+            pruefeLokalenCache()
             guard !istOffline else { return }
             await feed.ladeFallsNoetig(apiClient: apiClient)
         }
+    }
+
+    private func pruefeLokalenCache() {
+        let tage = ZuletztOffline.tage()
+        guard tage > 0 else {
+            hatLokaleZuletztFotos = false
+            return
+        }
+        hatLokaleZuletztFotos = OfflinePinStore.pin(
+            kind: .zuletzt,
+            targetId: ZuletztOffline.targetId,
+            in: modelContext
+        )?.assetIds.isEmpty == false
     }
 
     // MARK: - Umschalter Alle / Fotos / Videos

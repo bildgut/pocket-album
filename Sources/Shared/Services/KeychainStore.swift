@@ -52,6 +52,26 @@ enum KeychainStore {
         return trimmed
     }
 
+    /// Prüft, ob die Code-Signing-Entitlements unter macOS den Zugriff auf die
+    /// Data-Protection-Keychain (`kSecUseDataProtectionKeychain`) erlauben.
+    /// Ohne App-Sandbox, `com.apple.application-identifier` (Provisioning Profile)
+    /// oder `keychain-access-groups` schlägt `SecItemAdd` mit `errSecMissingEntitlement` (-34018) fehl.
+    static func hasMacDataProtectionEntitlements(_ entitlements: [String: Any]?) -> Bool {
+        guard let entitlements else { return false }
+        if (entitlements["com.apple.security.app-sandbox"] as? Bool) == true {
+            return true
+        }
+        if let appId = entitlements["com.apple.application-identifier"] as? String,
+           !appId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        if let groups = entitlements["keychain-access-groups"] as? [String],
+           groups.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            return true
+        }
+        return false
+    }
+
     /// Entscheidet einmalig pro Prozess, ob die echte System-Keychain verwendet wird.
     /// Unter `XCTest` immer `false` (isoliertes Prozess-Tempverzeichnis statt echtem Schlüsselbund).
     static let useSystemKeychain: Bool = {
@@ -79,19 +99,27 @@ enum KeychainStore {
         guard (flags & adHocFlag) == 0 else {
             return false
         }
-        // Prüfen, ob der Data-Protection-Keychain-Zugriff ohne `-34018` erlaubt ist.
+        guard hasMacDataProtectionEntitlements(info[kSecCodeInfoEntitlementsDict as String] as? [String: Any]) else {
+            return false
+        }
+        // Echten Schreib-/Lösch-Check fahren: SecItemCopyMatching liefert auch ohne Entitlements
+        // teils nur errSecItemNotFound (-25300), während SecItemAdd mit -34018 scheitert.
         var probeQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: "__keychain_probe__",
             kSecUseDataProtectionKeychain as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         if let accessGroup = configuredAccessGroup {
             probeQuery[kSecAttrAccessGroup as String] = accessGroup
         }
-        let status = SecItemCopyMatching(probeQuery as CFDictionary, nil)
-        return status == errSecSuccess || status == errSecItemNotFound
+        SecItemDelete(probeQuery as CFDictionary)
+        var addProbe = probeQuery
+        addProbe[kSecValueData as String] = Data([0x01])
+        addProbe[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let addStatus = SecItemAdd(addProbe as CFDictionary, nil)
+        SecItemDelete(probeQuery as CFDictionary)
+        return addStatus == errSecSuccess
         #endif
     }()
 
@@ -147,9 +175,9 @@ enum KeychainStore {
             if fileExisted {
                 var migrationFailed = false
                 for (key, value) in fileDict where key != deprecatedPasswordKey && loaded[key] == nil {
+                    loaded[key] = value
                     do {
                         try writeToKeychain(key: key, value: value)
-                        loaded[key] = value
                     } catch {
                         migrationFailed = true
                         AppLogger.app.error("KeychainStore: Migration für '\(key, privacy: .public)' fehlgeschlagen: \(error.localizedDescription, privacy: .public)")

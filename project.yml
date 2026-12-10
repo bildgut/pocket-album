@@ -128,9 +128,15 @@ targets:
           - Services/ApplePhotoLibraryScope.swift
           - Services/ApplePhotoResourceHasher.swift
           - Services/ApplePhotosLibraryWatcher.swift
+          - Services/ApplePhotosSyncManager.swift
+          - Services/ApplePhotosSyncManager+SyncExecution.swift
           - Services/AppleResourcePicker.swift
           - Services/FavoritesSyncManager.swift
           - Services/UploadManager.swift
+          - Services/UploadManager+ChecksumAndHashing.swift
+          - Services/UploadManager+EnqueueAndPersistence.swift
+          - Services/UploadManager+MediaExtraction.swift
+          - Services/UploadManager+UploadExecution.swift
           # Bild-Einordnung per FoundationModels gibt es nur am Mac. Außerdem
           # hat Xcode 27 den Parameter `sampling:` in `samplingMode:` umbenannt;
           # mit diesen Dateien baut die iOS-App unter Xcode 26 (GitHub-CI) nicht.
@@ -242,7 +248,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum
         BUNDLE_ID_PREFIX: com.example
         MARKETING_VERSION: "0.11.0"
-        CURRENT_PROJECT_VERSION: "30"
+        CURRENT_PROJECT_VERSION: "33"
         # NO: Mit YES überschreibt Xcode CFBundleName aus der Info.plist mit
         # PRODUCT_NAME („ImmichPhone"). Alle Schlüssel stehen oben unter `info:`.
         GENERATE_INFOPLIST_FILE: NO
@@ -318,7 +324,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum.fileprovider
         BUNDLE_ID_PREFIX: com.example
         MARKETING_VERSION: "0.11.0"
-        CURRENT_PROJECT_VERSION: "30"
+        CURRENT_PROJECT_VERSION: "33"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/PocketAlbumFileProvider/Info.plist
         CODE_SIGN_ENTITLEMENTS: Sources/PocketAlbumFileProvider/PocketAlbumFileProvider.entitlements
@@ -381,7 +387,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum.messages
         BUNDLE_ID_PREFIX: com.example
         MARKETING_VERSION: "0.11.0"
-        CURRENT_PROJECT_VERSION: "30"
+        CURRENT_PROJECT_VERSION: "33"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/PocketAlbumMessages/Info.plist
         CODE_SIGN_ENTITLEMENTS: Sources/PocketAlbumMessages/PocketAlbumMessages.entitlements

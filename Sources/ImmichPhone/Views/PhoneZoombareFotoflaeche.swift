@@ -296,6 +296,7 @@ final class PhoneZoomFotoContainerView: UIView {
 
         pictureView.contentMode = .scaleAspectFit
         pictureView.clipsToBounds = true
+        pictureView.preferredImageDynamicRange = .high
         pictureView.isAccessibilityElement = true
         pictureView.accessibilityTraits = .image
         scrollView.addSubview(pictureView)

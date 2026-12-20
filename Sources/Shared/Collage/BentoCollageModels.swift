@@ -18,8 +18,11 @@ enum BentoDesignStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case colorSwatch
     case analog35mm
     case analog120
+    case halfFrame
     case contactSheet
     case cinemaStrip
+    case lookbook
+    case overlayCard
     case scrapbook
     case carousel
 
@@ -33,9 +36,12 @@ enum BentoDesignStyle: String, CaseIterable, Identifiable, Codable, Sendable {
         case .colorSwatch: return "Farbpalette"
         case .analog35mm: return "35mm Film"
         case .analog120: return "120 Mittelformat"
+        case .halfFrame: return "Half-Frame"
         case .contactSheet: return "Kontaktbogen"
         case .cinemaStrip: return "Kino-Streifen"
-        case .scrapbook: return "Polaroid-Tisch"
+        case .lookbook: return "Lookbook"
+        case .overlayCard: return "Bild-im-Bild"
+        case .scrapbook: return "Fototisch"
         case .carousel: return "Carousel"
         }
     }
@@ -48,8 +54,11 @@ enum BentoDesignStyle: String, CaseIterable, Identifiable, Codable, Sendable {
         case .colorSwatch: return "paintpalette"
         case .analog35mm: return "film"
         case .analog120: return "camera.metering.center.weighted"
+        case .halfFrame: return "rectangle.split.2x1"
         case .contactSheet: return "square.grid.3x3.square"
         case .cinemaStrip: return "film.stack"
+        case .lookbook: return "book.pages"
+        case .overlayCard: return "pip"
         case .scrapbook: return "photo.on.rectangle.angled"
         case .carousel: return "rectangle.split.3x1"
         }
@@ -57,7 +66,7 @@ enum BentoDesignStyle: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var minPhotos: Int {
         switch self {
-        case .contactSheet, .cinemaStrip, .scrapbook:
+        case .contactSheet, .cinemaStrip, .scrapbook, .halfFrame, .lookbook, .overlayCard:
             return BentoCollageLimits.minMultiPhotoStyle
         default:
             return 1
@@ -73,14 +82,14 @@ enum BentoDesignStyle: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .galleryFrame, .editorialCover, .colorSwatch, .analog35mm, .analog120:
             return true
-        case .bento, .contactSheet, .cinemaStrip, .scrapbook, .carousel:
+        case .bento, .halfFrame, .contactSheet, .cinemaStrip, .lookbook, .overlayCard, .scrapbook, .carousel:
             return false
         }
     }
 
     var isAnalogStyle: Bool {
         switch self {
-        case .analog35mm, .analog120, .contactSheet:
+        case .analog35mm, .analog120, .halfFrame, .contactSheet:
             return true
         default:
             return false
@@ -89,9 +98,9 @@ enum BentoDesignStyle: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var supportsThemeStrip: Bool {
         switch self {
-        case .bento, .galleryFrame, .editorialCover, .colorSwatch, .scrapbook, .carousel:
+        case .bento, .galleryFrame, .editorialCover, .colorSwatch, .lookbook, .overlayCard, .scrapbook, .carousel:
             return true
-        case .analog35mm, .analog120, .contactSheet, .cinemaStrip:
+        case .analog35mm, .analog120, .halfFrame, .contactSheet, .cinemaStrip:
             return false
         }
     }
@@ -99,8 +108,9 @@ enum BentoDesignStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     /// Fallback-Stil, falls Fotos entfernt wurden und das aktuelle Design ≥ 2 Fotos braucht.
     var singlePhotoFallback: BentoDesignStyle {
         switch self {
-        case .contactSheet: return .analog35mm
-        case .cinemaStrip, .scrapbook: return .galleryFrame
+        case .contactSheet, .halfFrame: return .analog35mm
+        case .lookbook: return .editorialCover
+        case .cinemaStrip, .scrapbook, .overlayCard: return .galleryFrame
         default: return self
         }
     }
@@ -142,6 +152,7 @@ enum BentoSpacingPreset: String, CaseIterable, Identifiable, Codable, Sendable {
 /// Kuratierte Film-Emulsionen für realistische Analog-Film-Rahmen.
 enum AnalogFilmStock: String, CaseIterable, Identifiable, Codable, Sendable {
     case portra400
+    case gold200
     case triX400
     case cinestill800
 
@@ -149,25 +160,28 @@ enum AnalogFilmStock: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var displayName: String {
         switch self {
-        case .portra400: return "Portra 400"
-        case .triX400: return "Tri-X 400"
-        case .cinestill800: return "800T"
+        case .portra400: return "Portrait 400"
+        case .gold200: return "Amber 200"
+        case .triX400: return "Silver 400"
+        case .cinestill800: return "Tungsten 800"
         }
     }
 
     var edgeBrandText: String {
         switch self {
-        case .portra400: return "KODAK PORTRA 400"
-        case .triX400: return "KODAK 400TX"
-        case .cinestill800: return "CINESTILL 800T"
+        case .portra400: return "POCKET COLOR 400"
+        case .gold200: return "POCKET AMBER 200"
+        case .triX400: return "POCKET MONO 400"
+        case .cinestill800: return "POCKET NIGHT 800"
         }
     }
 
     var mediumFormatEdgeText: String {
         switch self {
-        case .portra400: return "PORTRA 400  120"
-        case .triX400: return "400TX  120"
-        case .cinestill800: return "800T  120"
+        case .portra400: return "COLOR 400  120"
+        case .gold200: return "AMBER 200  120"
+        case .triX400: return "MONO 400  120"
+        case .cinestill800: return "NIGHT 800  120"
         }
     }
 
@@ -175,6 +189,7 @@ enum AnalogFilmStock: String, CaseIterable, Identifiable, Codable, Sendable {
     var carrierBaseRGB: BentoRGB {
         switch self {
         case .portra400:    return BentoRGB(r: 0.067, g: 0.059, b: 0.055) // #110F0E
+        case .gold200:      return BentoRGB(r: 0.070, g: 0.058, b: 0.048) // #120F0C
         case .triX400:      return BentoRGB(r: 0.075, g: 0.078, b: 0.082) // #131415
         case .cinestill800: return BentoRGB(r: 0.059, g: 0.067, b: 0.078) // #0F1114
         }
@@ -184,6 +199,7 @@ enum AnalogFilmStock: String, CaseIterable, Identifiable, Codable, Sendable {
     var edgeMarkingRGB: BentoRGB {
         switch self {
         case .portra400:    return BentoRGB(r: 0.784, g: 0.478, b: 0.196) // #C87A32 Amber
+        case .gold200:      return BentoRGB(r: 0.860, g: 0.590, b: 0.210) // #DB9636 Gold-Amber
         case .triX400:      return BentoRGB(r: 0.722, g: 0.706, b: 0.667) // #B8B4AA Silber-Grau
         case .cinestill800: return BentoRGB(r: 0.831, g: 0.502, b: 0.227) // #D4803A Warm-Amber
         }
@@ -193,6 +209,7 @@ enum AnalogFilmStock: String, CaseIterable, Identifiable, Codable, Sendable {
     var halationRGB: BentoRGB {
         switch self {
         case .portra400:    return BentoRGB(r: 0.96, g: 0.46, b: 0.24)
+        case .gold200:      return BentoRGB(r: 0.98, g: 0.56, b: 0.22)
         case .triX400:      return BentoRGB(r: 0.85, g: 0.85, b: 0.82)
         case .cinestill800: return BentoRGB(r: 0.98, g: 0.24, b: 0.16)
         }
@@ -201,6 +218,7 @@ enum AnalogFilmStock: String, CaseIterable, Identifiable, Codable, Sendable {
     var halationStrength: Double {
         switch self {
         case .portra400: return 0.34
+        case .gold200: return 0.30
         case .triX400: return 0.18
         case .cinestill800: return 0.58
         }
@@ -345,6 +363,14 @@ enum BentoHeaderPosition: String, Codable, Sendable {
     case bottom
 }
 
+/// Typografische Ausrichtung des Kopfbereichs.
+enum BentoHeaderStyle: String, Equatable, Hashable, Codable, Sendable {
+    case left
+    case centered
+    case split
+    case editorialLarge
+}
+
 /// Farb-Tupel (0...1) für plattformneutrales CoreGraphics-Rendering.
 struct BentoRGB: Equatable, Hashable, Sendable {
     let r: Double
@@ -360,7 +386,12 @@ enum BentoCollageTheme: String, CaseIterable, Identifiable, Codable, Sendable {
     case cinema
     case clean
     case retroPrint
+    case sage
+    case terracotta
+    case navy
+    case brutalist
     case adaptive
+    case adaptiveDark
 
     var id: String { rawValue }
 
@@ -371,124 +402,195 @@ enum BentoCollageTheme: String, CaseIterable, Identifiable, Codable, Sendable {
         case .cinema: return "Kino Dunkel"
         case .clean: return "Clean Bento"
         case .retroPrint: return "Retro Print"
+        case .sage: return "Salbei"
+        case .terracotta: return "Sand"
+        case .navy: return "Nachtblau"
+        case .brutalist: return "Brutalist"
         case .adaptive: return "Aus Fotos"
+        case .adaptiveDark: return "Aus Fotos Dunkel"
         }
     }
 
     var headerPosition: BentoHeaderPosition {
         switch self {
-        case .editorial, .cinema, .clean, .adaptive: return .top
-        case .postcard, .retroPrint: return .bottom
+        case .editorial, .cinema, .clean, .sage, .navy, .brutalist, .adaptive, .adaptiveDark:
+            return .top
+        case .postcard, .retroPrint, .terracotta:
+            return .bottom
+        }
+    }
+
+    var headerStyle: BentoHeaderStyle {
+        switch self {
+        case .editorial, .adaptiveDark:
+            return .editorialLarge
+        case .postcard, .sage, .navy:
+            return .centered
+        case .cinema, .retroPrint, .terracotta, .brutalist:
+            return .split
+        case .clean, .adaptive:
+            return .left
         }
     }
 
     var backgroundRGB: BentoRGB {
         switch self {
-        case .editorial:  return BentoRGB(r: 0.969, g: 0.957, b: 0.933) // #F7F4EE
-        case .postcard:   return BentoRGB(r: 0.980, g: 0.965, b: 0.933) // #FAF6EE
-        case .cinema:     return BentoRGB(r: 0.055, g: 0.063, b: 0.078) // #0E1014
-        case .clean:      return BentoRGB(r: 0.961, g: 0.965, b: 0.973) // #F5F6F8
-        case .retroPrint: return BentoRGB(r: 0.106, g: 0.098, b: 0.090) // #1B1917
-        case .adaptive:   return BentoRGB(r: 0.949, g: 0.941, b: 0.925) // Fallback bis Analyse vorliegt
+        case .editorial:    return BentoRGB(r: 0.969, g: 0.957, b: 0.933) // #F7F4EE
+        case .postcard:     return BentoRGB(r: 0.980, g: 0.965, b: 0.933) // #FAF6EE
+        case .cinema:       return BentoRGB(r: 0.055, g: 0.063, b: 0.078) // #0E1014
+        case .clean:        return BentoRGB(r: 0.961, g: 0.965, b: 0.973) // #F5F6F8
+        case .retroPrint:   return BentoRGB(r: 0.106, g: 0.098, b: 0.090) // #1B1917
+        case .sage:         return BentoRGB(r: 0.902, g: 0.925, b: 0.902) // #E6ECE6
+        case .terracotta:   return BentoRGB(r: 0.937, g: 0.890, b: 0.835) // #EFE3D5
+        case .navy:         return BentoRGB(r: 0.063, g: 0.106, b: 0.180) // #101B2E
+        case .brutalist:    return BentoRGB(r: 0.957, g: 0.957, b: 0.941) // #F4F4F0
+        case .adaptive:     return BentoRGB(r: 0.949, g: 0.941, b: 0.925) // Fallback bis Analyse vorliegt
+        case .adaptiveDark: return BentoRGB(r: 0.075, g: 0.078, b: 0.088) // Dunkler Fallback
         }
     }
 
     var titleRGB: BentoRGB {
         switch self {
-        case .editorial:  return BentoRGB(r: 0.118, g: 0.114, b: 0.106)
-        case .postcard:   return BentoRGB(r: 0.141, g: 0.129, b: 0.114)
-        case .cinema:     return BentoRGB(r: 0.957, g: 0.953, b: 0.937)
-        case .clean:      return BentoRGB(r: 0.094, g: 0.102, b: 0.122)
-        case .retroPrint: return BentoRGB(r: 0.965, g: 0.953, b: 0.929)
-        case .adaptive:   return BentoRGB(r: 0.110, g: 0.106, b: 0.102)
+        case .editorial:    return BentoRGB(r: 0.118, g: 0.114, b: 0.106)
+        case .postcard:     return BentoRGB(r: 0.141, g: 0.129, b: 0.114)
+        case .cinema:       return BentoRGB(r: 0.957, g: 0.953, b: 0.937)
+        case .clean:        return BentoRGB(r: 0.094, g: 0.102, b: 0.122)
+        case .retroPrint:   return BentoRGB(r: 0.965, g: 0.953, b: 0.929)
+        case .sage:         return BentoRGB(r: 0.090, g: 0.141, b: 0.110)
+        case .terracotta:   return BentoRGB(r: 0.169, g: 0.106, b: 0.078)
+        case .navy:         return BentoRGB(r: 0.957, g: 0.945, b: 0.918)
+        case .brutalist:    return BentoRGB(r: 0.047, g: 0.047, b: 0.047)
+        case .adaptive:     return BentoRGB(r: 0.110, g: 0.106, b: 0.102)
+        case .adaptiveDark: return BentoRGB(r: 0.957, g: 0.953, b: 0.937)
         }
     }
 
     var metaRGB: BentoRGB {
         switch self {
-        case .editorial:  return BentoRGB(r: 0.420, g: 0.400, b: 0.373)
-        case .postcard:   return BentoRGB(r: 0.451, g: 0.420, b: 0.384)
-        case .cinema:     return BentoRGB(r: 0.659, g: 0.678, b: 0.714)
-        case .clean:      return BentoRGB(r: 0.412, g: 0.435, b: 0.482)
-        case .retroPrint: return BentoRGB(r: 0.741, g: 0.714, b: 0.675)
-        case .adaptive:   return BentoRGB(r: 0.390, g: 0.380, b: 0.365)
+        case .editorial:    return BentoRGB(r: 0.420, g: 0.400, b: 0.373)
+        case .postcard:     return BentoRGB(r: 0.451, g: 0.420, b: 0.384)
+        case .cinema:       return BentoRGB(r: 0.659, g: 0.678, b: 0.714)
+        case .clean:        return BentoRGB(r: 0.412, g: 0.435, b: 0.482)
+        case .retroPrint:   return BentoRGB(r: 0.741, g: 0.714, b: 0.675)
+        case .sage:         return BentoRGB(r: 0.298, g: 0.369, b: 0.322)
+        case .terracotta:   return BentoRGB(r: 0.431, g: 0.322, b: 0.271)
+        case .navy:         return BentoRGB(r: 0.612, g: 0.690, b: 0.800)
+        case .brutalist:    return BentoRGB(r: 0.227, g: 0.227, b: 0.227)
+        case .adaptive:     return BentoRGB(r: 0.390, g: 0.380, b: 0.365)
+        case .adaptiveDark: return BentoRGB(r: 0.680, g: 0.690, b: 0.710)
         }
     }
 
     var accentRGB: BentoRGB {
         switch self {
-        case .editorial:  return BentoRGB(r: 0.710, g: 0.333, b: 0.220)
-        case .postcard:   return BentoRGB(r: 0.169, g: 0.369, b: 0.490)
-        case .cinema:     return BentoRGB(r: 0.922, g: 0.761, b: 0.455)
-        case .clean:      return BentoRGB(r: 1.000, g: 0.239, b: 0.467) // Koralle #FF3D77
-        case .retroPrint: return BentoRGB(r: 0.984, g: 0.976, b: 0.961) // #FBF9F5
-        case .adaptive:   return BentoRGB(r: 0.710, g: 0.333, b: 0.220)
+        case .editorial:    return BentoRGB(r: 0.710, g: 0.333, b: 0.220)
+        case .postcard:     return BentoRGB(r: 0.169, g: 0.369, b: 0.490)
+        case .cinema:       return BentoRGB(r: 0.922, g: 0.761, b: 0.455)
+        case .clean:        return BentoRGB(r: 1.000, g: 0.239, b: 0.467) // Koralle #FF3D77
+        case .retroPrint:   return BentoRGB(r: 0.984, g: 0.976, b: 0.961) // #FBF9F5
+        case .sage:         return BentoRGB(r: 0.204, g: 0.420, b: 0.310)
+        case .terracotta:   return BentoRGB(r: 0.722, g: 0.290, b: 0.180)
+        case .navy:         return BentoRGB(r: 0.902, g: 0.722, b: 0.361)
+        case .brutalist:    return BentoRGB(r: 0.878, g: 0.180, b: 0.141)
+        case .adaptive:     return BentoRGB(r: 0.710, g: 0.333, b: 0.220)
+        case .adaptiveDark: return BentoRGB(r: 0.922, g: 0.720, b: 0.420)
         }
     }
 
     /// Relativer Eckenradius bezogen auf die kürzere Canvas-Seite.
     var tileCornerRadiusRatio: CGFloat {
         switch self {
-        case .editorial:  return 0.012
-        case .postcard:   return 0.010
-        case .cinema:     return 0.014
-        case .clean:      return 0.022
-        case .retroPrint: return 0.004
-        case .adaptive:   return 0.016
+        case .editorial:    return 0.012
+        case .postcard:     return 0.010
+        case .cinema:       return 0.014
+        case .clean:        return 0.022
+        case .retroPrint:   return 0.004
+        case .sage:         return 0.014
+        case .terracotta:   return 0.012
+        case .navy:         return 0.014
+        case .brutalist:    return 0.0
+        case .adaptive:     return 0.016
+        case .adaptiveDark: return 0.016
         }
     }
 
     /// Relativer Abstand zwischen den Kacheln bezogen auf die kürzere Canvas-Seite.
     var tileGapRatio: CGFloat {
         switch self {
-        case .editorial:  return 0.011
-        case .postcard:   return 0.012
-        case .cinema:     return 0.010
-        case .clean:      return 0.016
-        case .retroPrint: return 0.015
-        case .adaptive:   return 0.013
+        case .editorial:    return 0.011
+        case .postcard:     return 0.012
+        case .cinema:       return 0.010
+        case .clean:        return 0.016
+        case .retroPrint:   return 0.015
+        case .sage:         return 0.013
+        case .terracotta:   return 0.012
+        case .navy:         return 0.011
+        case .brutalist:    return 0.014
+        case .adaptive:     return 0.013
+        case .adaptiveDark: return 0.012
         }
     }
 
     /// Relativer Außenabstand bezogen auf die kürzere Canvas-Seite.
     var outerPaddingRatio: CGFloat {
         switch self {
-        case .editorial:  return 0.046
-        case .postcard:   return 0.052
-        case .cinema:     return 0.036
-        case .clean:      return 0.044
-        case .retroPrint: return 0.046
-        case .adaptive:   return 0.048
+        case .editorial:    return 0.046
+        case .postcard:     return 0.052
+        case .cinema:       return 0.036
+        case .clean:        return 0.044
+        case .retroPrint:   return 0.046
+        case .sage:         return 0.048
+        case .terracotta:   return 0.050
+        case .navy:         return 0.044
+        case .brutalist:    return 0.042
+        case .adaptive:     return 0.048
+        case .adaptiveDark: return 0.046
         }
     }
 
     var drawsPolaroidFrame: Bool { self == .retroPrint }
-    var drawsHairline: Bool { self == .cinema }
-    var drawsTileShadow: Bool { self == .postcard || self == .clean || self == .adaptive }
-    var drawsEditorialRule: Bool { self == .editorial || self == .postcard || self == .adaptive }
-    var drawsAccentDot: Bool { self == .clean || self == .adaptive }
-    var uppercaseMeta: Bool { self == .editorial || self == .retroPrint }
-    var isDark: Bool { self == .cinema || self == .retroPrint }
+    var drawsHairline: Bool { self == .cinema || self == .navy || self == .adaptiveDark }
+    var drawsBrutalistBorder: Bool { self == .brutalist }
+    var drawsTileShadow: Bool { self == .postcard || self == .clean || self == .sage || self == .terracotta || self == .adaptive }
+    var drawsEditorialRule: Bool { self == .editorial || self == .postcard || self == .sage || self == .terracotta || self == .adaptive }
+    var drawsAccentDot: Bool { self == .clean || self == .adaptive || self == .adaptiveDark }
+    var uppercaseMeta: Bool { self == .editorial || self == .retroPrint || self == .brutalist }
+    var isDark: Bool { self == .cinema || self == .retroPrint || self == .navy || self == .adaptiveDark }
+    var isAdaptive: Bool { self == .adaptive || self == .adaptiveDark }
 
     var titleFontName: String {
         switch self {
-        case .editorial, .postcard, .adaptive: return "Georgia-Bold"
-        case .cinema: return "HelveticaNeue-Medium"
-        case .clean: return "HelveticaNeue-Bold"
-        case .retroPrint: return "Menlo-Bold"
+        case .editorial, .postcard, .sage, .terracotta, .navy, .adaptive:
+            return "Georgia-Bold"
+        case .cinema, .adaptiveDark:
+            return "HelveticaNeue-Medium"
+        case .clean:
+            return "HelveticaNeue-Bold"
+        case .retroPrint, .brutalist:
+            return "Menlo-Bold"
         }
     }
 
     var metaFontName: String {
         switch self {
-        case .editorial, .postcard, .adaptive: return "HelveticaNeue"
-        case .cinema: return "HelveticaNeue-Light"
-        case .clean: return "HelveticaNeue-Medium"
-        case .retroPrint: return "Menlo-Regular"
+        case .editorial, .postcard, .sage, .terracotta, .navy, .adaptive:
+            return "HelveticaNeue"
+        case .cinema, .adaptiveDark:
+            return "HelveticaNeue-Light"
+        case .clean:
+            return "HelveticaNeue-Medium"
+        case .retroPrint, .brutalist:
+            return "Menlo-Regular"
         }
     }
 
-    func resolvedPalette(adaptive: BentoAdaptivePalette?) -> BentoAdaptivePalette {
+    func resolvedPalette(
+        adaptive: BentoAdaptivePalette?,
+        adaptiveDark: BentoAdaptivePalette? = nil
+    ) -> BentoAdaptivePalette {
+        if self == .adaptiveDark, let adaptiveDark {
+            return adaptiveDark
+        }
         if self == .adaptive, let adaptive {
             return adaptive
         }

@@ -351,7 +351,7 @@ actor ImmichFileProviderAPIClient: ImmichFileProviderUploading {
             guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
                 throw FPAPIError.invalidURL
             }
-            components.queryItems = [URLQueryItem(name: "shared", value: "true")]
+            components.queryItems = [URLQueryItem(name: "isShared", value: "true")]
             guard let built = components.url else { throw FPAPIError.invalidURL }
             url = built
         }
@@ -790,14 +790,10 @@ actor ImmichFileProviderAPIClient: ImmichFileProviderUploading {
         let out = try FileHandle(forWritingTo: tempURL)
         defer { try? out.close() }
 
-        let attrs = try? FileManager.default.attributesOfItem(atPath: sourceURL.path)
-        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
         let fields: [(String, String)] = [
-            ("deviceAssetId", "\(filename)-\(size)"),
-            ("deviceId", "ImmichMac"),
             ("fileCreatedAt", iso.string(from: createdAt)),
             ("fileModifiedAt", iso.string(from: modifiedAt)),
             ("filename", filename),

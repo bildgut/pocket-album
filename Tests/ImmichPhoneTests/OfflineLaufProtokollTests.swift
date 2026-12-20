@@ -67,6 +67,17 @@ struct OfflineLaufProtokollTests {
         p.leere()
         #expect(p.eintraege.isEmpty)
     }
+
+    @Test("Leere Fassungen erscheinen nicht als leere Detailzeile")
+    func leereFassungenAusblenden() {
+        var leer = OfflineLaufEintrag(start: Date())
+        leer.fassungen = ""
+        #expect(!leer.details().contains { $0.contains("Fassungen:") })
+
+        var gefuellt = OfflineLaufEintrag(start: Date())
+        gefuellt.fassungen = "Fotos Original"
+        #expect(gefuellt.details().contains("Fassungen: Fotos Original"))
+    }
 }
 
 @Suite("OfflineMessung")

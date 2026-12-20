@@ -31,4 +31,15 @@ struct PhoneRasterSpaltenTests {
     func schmal() {
         #expect(PhoneRasterSpalten.anzahl(breite: 50, minimum: 120, abstand: 2) == 1)
     }
+
+    @Test("Querformat skaliert Foto-Spalten auf iPhone hoch und lässt iPad unverändert")
+    func landscapeSpalten() {
+        #expect(PhoneRasterSpalten.effectiveColumns(baseColumns: 3, viewportWidth: 393, viewportHeight: 852, isPad: false) == 3)
+        #expect(PhoneRasterSpalten.effectiveColumns(baseColumns: 5, viewportWidth: 393, viewportHeight: 852, isPad: false) == 5)
+
+        let landscapeCols = PhoneRasterSpalten.effectiveColumns(baseColumns: 3, viewportWidth: 852, viewportHeight: 393, isPad: false)
+        #expect(landscapeCols >= 5 && landscapeCols <= 7)
+
+        #expect(PhoneRasterSpalten.effectiveColumns(baseColumns: 4, viewportWidth: 1180, viewportHeight: 820, isPad: true) == 4)
+    }
 }

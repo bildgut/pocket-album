@@ -31,6 +31,9 @@ final class ImmichAPIClient {
     /// Strecken bleibt eine Datei auch mal länger als 30 s ohne Daten, ohne dass die
     /// Verbindung tot ist. Die normale `session` behält ihre kurze Frist.
     let downloadSession: URLSession
+    /// Eigene Session für Datei-Uploads (`ImmichAPIClient+Upload`): längere Fristen
+    /// für größere Videos über Mobilfunk/WLAN, inklusive TLS-Pinning und Weiterleitungsschutz.
+    private let uploadSession: URLSession
 
     /// Frist ohne Daten für einen Datei-Download.
     static let downloadFrist: TimeInterval = 30
@@ -98,6 +101,11 @@ final class ImmichAPIClient {
         let downloadConfig = sessionConfiguration.copy() as! URLSessionConfiguration
         downloadConfig.timeoutIntervalForRequest = Self.downloadFrist
         self.downloadSession = URLSession.mitSichererWeiterleitung(downloadConfig)
+
+        let uploadConfig = sessionConfiguration.copy() as! URLSessionConfiguration
+        uploadConfig.timeoutIntervalForRequest = 120
+        uploadConfig.timeoutIntervalForResource = 1800
+        self.uploadSession = URLSession.mitSichererWeiterleitung(uploadConfig)
 
         let config = sessionConfiguration.copy() as! URLSessionConfiguration
         var headers = (config.httpAdditionalHeaders as? [String: String]) ?? [:]
@@ -214,11 +222,17 @@ final class ImmichAPIClient {
         throw CancellationError()
     }
 
+    /// Führt einen gestreamten Datei-Upload über `uploadSession` aus.
+    func performUpload(for request: URLRequest, fromFile fileURL: URL) async throws -> (Data, URLResponse) {
+        try await uploadSession.upload(for: request, fromFile: fileURL)
+    }
+
     /// Beendet alle internen `URLSession`s geordnet, sobald laufende Tasks abgeschlossen sind.
     func finishSessionsAndInvalidate() {
         session.finishTasksAndInvalidate()
         sessionAuthSession.finishTasksAndInvalidate()
         downloadSession.finishTasksAndInvalidate()
+        uploadSession.finishTasksAndInvalidate()
     }
 
     /// `URLSession` hält sich selbst, bis sie invalidiert wird — ohne das blieben

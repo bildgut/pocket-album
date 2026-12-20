@@ -69,6 +69,9 @@ extension ImmichAPIClient {
             throw APIError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 400, let detail = ImmichValidationError.parse(from: data) {
+                AppLogger.api.error("oauthAuthorize abgelehnt: \(detail, privacy: .public)")
+            }
             throw APIError.httpError(http.statusCode)
         }
         let decoded = try JSONDecoder().decode(AuthorizeResponse.self, from: data)
@@ -126,6 +129,9 @@ extension ImmichAPIClient {
             throw APIError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 400, let detail = ImmichValidationError.parse(from: data) {
+                AppLogger.api.error("oauthCallback abgelehnt: \(detail, privacy: .public)")
+            }
             throw APIError.httpError(http.statusCode)
         }
         return try JSONDecoder().decode(LoginResponse.self, from: data).accessToken
@@ -142,6 +148,9 @@ extension ImmichAPIClient {
             throw APIError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 400, let detail = ImmichValidationError.parse(from: data) {
+                AppLogger.api.error("getSharedLinks abgelehnt: \(detail, privacy: .public)")
+            }
             throw APIError.httpError(http.statusCode)
         }
         return try jsonDecoder.decode([SharedLinkInfo].self, from: data)
@@ -177,6 +186,9 @@ extension ImmichAPIClient {
             throw APIError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 400, let detail = ImmichValidationError.parse(from: data) {
+                AppLogger.api.error("createSharedLink abgelehnt: \(detail, privacy: .public)")
+            }
             throw APIError.httpError(http.statusCode)
         }
         return try jsonDecoder.decode(SharedLinkInfo.self, from: data)
@@ -202,6 +214,9 @@ extension ImmichAPIClient {
             throw APIError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 400, let detail = ImmichValidationError.parse(from: data) {
+                AppLogger.api.error("addAssetsToSharedLink abgelehnt: \(detail, privacy: .public)")
+            }
             throw APIError.httpError(http.statusCode)
         }
         if !data.isEmpty, let results = try? jsonDecoder.decode([ItemResult].self, from: data) {

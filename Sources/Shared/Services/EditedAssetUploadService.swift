@@ -290,6 +290,23 @@ enum EditedAssetUploadService {
         apiClient: ImmichAPIClient,
         onProgress: (@Sendable (_ bytesSent: Int64, _ expectedBytes: Int64) -> Void)? = nil
     ) async throws -> String {
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: sourceURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        if u.fileURL != nil && fileSize >= ResumableUploadClient.defaultThresholdBytes {
+            let resumableClient = ResumableUploadClient(apiClient: apiClient)
+            do {
+                let response = try await resumableClient.uploadFile(
+                    fileURL: sourceURL,
+                    fileName: u.fileName,
+                    fileCreatedAt: u.fileCreatedAt,
+                    fileModifiedAt: u.fileModifiedAt,
+                    onProgress: onProgress
+                )
+                return response.id
+            } catch ResumableUploadError.unsupportedByServer {
+                // Fallback auf POST /api/assets
+            }
+        }
+
         let url = apiClient.baseURL.appending(path: "api/assets")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -309,8 +326,6 @@ enum EditedAssetUploadService {
             mimeType: mimeType,
             boundary: boundary,
             fields: [
-                "deviceAssetId": "\(u.fileName)-\(UUID().uuidString)",
-                "deviceId": "ImmichMac",
                 "fileCreatedAt": u.fileCreatedAt,
                 "fileModifiedAt": u.fileModifiedAt,
             ]

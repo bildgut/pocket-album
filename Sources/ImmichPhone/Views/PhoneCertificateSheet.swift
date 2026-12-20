@@ -42,12 +42,12 @@ struct PhoneCertificateSheet: View {
                             .accessibilityHidden(true)
 
                         Text(hasChangedCertificate
-                            ? "Zertifikat hat sich geändert"
-                            : "Server-Zertifikat prüfen")
+                            ? String(localized: "Certificate has changed")
+                            : String(localized: "Verify Server Certificate"))
                             .font(.title3.bold())
                             .accessibilityAddTraits(.isHeader)
 
-                        Text(verbatim: "Die Verbindung zu \(refusal.host) verwendet ein Zertifikat, dem iOS nicht automatisch vertraut. Vergleiche den SHA-256-Fingerabdruck mit deinem Server.")
+                        Text(String(localized: "The connection to \(refusal.host) uses a certificate that iOS does not automatically trust. Compare the SHA-256 fingerprint with your server."))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -56,10 +56,10 @@ struct PhoneCertificateSheet: View {
                 }
 
                 if refusal.otherName || refusal.trustedUntilNow != nil || refusal.isExpired {
-                    Section("Warnungen") {
+                    Section("Warnings") {
                         if refusal.otherName {
                             Label {
-                                Text(verbatim: "Hostname-Mismatch: Zertifikat passt nicht zu \(refusal.host).")
+                                Text(String(localized: "Hostname mismatch: Certificate does not match \(refusal.host)."))
                             } icon: {
                                 Image(systemName: "exclamationmark.shield.fill")
                             }
@@ -68,7 +68,7 @@ struct PhoneCertificateSheet: View {
                         if let previous = refusal.trustedUntilNow {
                             VStack(alignment: .leading, spacing: 4) {
                                 Label {
-                                    Text("Abweichend vom bisherigen Pin")
+                                    Text("Differs from previous pin")
                                 } icon: {
                                     Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                                 }
@@ -81,7 +81,7 @@ struct PhoneCertificateSheet: View {
                         }
                         if refusal.isExpired {
                             Label {
-                                Text("Zertifikat ist abgelaufen")
+                                Text("Certificate has expired")
                             } icon: {
                                 Image(systemName: "clock.badge.exclamationmark")
                             }
@@ -90,35 +90,35 @@ struct PhoneCertificateSheet: View {
                     }
                 }
 
-                Section("Zertifikatdetails") {
-                    detailRow(label: "Host", value: refusal.host, monospaced: false)
+                Section("Certificate Details") {
+                    detailRow(label: String(localized: "Host"), value: refusal.host, monospaced: false)
                     if let subject = refusal.subjectSummary, !subject.isEmpty {
-                        detailRow(label: "Betreff (Subject)", value: subject, monospaced: false)
+                        detailRow(label: String(localized: "Subject"), value: subject, monospaced: false)
                     }
                     if let issuer = refusal.issuerSummary, !issuer.isEmpty {
                         detailRow(
-                            label: "Aussteller",
-                            value: refusal.isSelfSigned ? "\(issuer) (selbstsigniert)" : issuer,
+                            label: String(localized: "Issuer"),
+                            value: refusal.isSelfSigned ? String(localized: "\(issuer) (self-signed)") : issuer,
                             monospaced: false
                         )
                     } else if refusal.isSelfSigned {
-                        detailRow(label: "Aussteller", value: "Selbstsigniert", monospaced: false)
+                        detailRow(label: String(localized: "Issuer"), value: String(localized: "Self-signed"), monospaced: false)
                     }
                     if let validityText {
-                        detailRow(label: "Gültigkeit", value: validityText, monospaced: false)
+                        detailRow(label: String(localized: "Validity"), value: validityText, monospaced: false)
                     }
-                    detailRow(label: "SHA-256-Fingerabdruck", value: refusal.sha256, monospaced: true)
+                    detailRow(label: String(localized: "SHA-256 Fingerprint"), value: refusal.sha256, monospaced: true)
                 }
 
                 Section {
-                    Button("Vertrauen & erneut verbinden", role: .destructive) {
+                    Button(String(localized: "Trust & Reconnect"), role: .destructive) {
                         dismiss()
                         onTrust()
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("phoneTrustCertificateButton")
 
-                    Button("Abbrechen", role: .cancel) {
+                    Button(String(localized: "Cancel"), role: .cancel) {
                         dismiss()
                         onCancel()
                     }
@@ -126,7 +126,7 @@ struct PhoneCertificateSheet: View {
                     .accessibilityIdentifier("phoneCancelCertificateButton")
                 }
             }
-            .navigationTitle("Server-Zertifikat")
+            .navigationTitle("Server Certificate")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

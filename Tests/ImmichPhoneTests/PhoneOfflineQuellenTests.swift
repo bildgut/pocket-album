@@ -50,4 +50,18 @@ struct PhoneOfflineQuellenTests {
         #expect(PhoneOfflineQuellen.darfPersonen(nach: APIError.serverFehler(503)))
         #expect(PhoneOfflineQuellen.darfPersonen(nach: URLError(.timedOut)))
     }
+
+    @Test func effektiveWahlFallbackUndFavoritenTitel() {
+        let ohneWahl = PhoneOfflineQuelle(
+            id: OfflinePin.pinId(kind: .favoriten, targetId: "eigene"),
+            kind: .favoriten,
+            targetId: "eigene",
+            pinnedAt: Date(timeIntervalSince1970: 0),
+            eintrag: PhoneStorageSummary.Eintrag(name: "Favoriten", vorhanden: 0, erwartet: 0, bytes: 0),
+            wahl: nil
+        )
+        #expect(ohneWahl.effektiveWahl == OfflineWahl(fotos: .original, videos: .original, mobilfunk: false))
+        #expect(ohneWahl.untertitel == "Original · 0 B")
+        #expect(ohneWahl.titel(tage: 7) == "Favorites")
+    }
 }

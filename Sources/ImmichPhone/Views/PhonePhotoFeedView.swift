@@ -43,11 +43,15 @@ struct PhonePhotoFeedView: View {
     /// diese Ansicht soll nicht selbst entscheiden, ob es einen Client gibt.
     let apiClient: ImmichAPIClient
 
+    var alben: [Album] = []
+
     @Environment(ConnectionManager.self) private var connection
     @Environment(\.modelContext) private var modelContext
     @State private var hatLokaleZuletztFotos = false
     @State private var collageAuswahl = PhoneCollageAuswahl()
     @State private var collageAnfrage: PhoneCollageAnfrage?
+    @State private var zeigtQuickPicker = false
+    @State private var zeigtReiseImport = false
 
     /// Dieser Reiter lädt **ausschließlich** über `searchAssets` vom Server und
     /// hat keinen Cache — anders als das Albumraster, das aus SwiftData
@@ -112,7 +116,7 @@ struct PhonePhotoFeedView: View {
                     filterUmschalter
                 }
             }
-            .overlay(alignment: .bottom) {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 PhoneCollageOverlayPill(auswahl: collageAuswahl) {
                     collageAnfrage = PhoneCollageAnfrage(
                         photos: collageAuswahl.inputs(aus: feed),
@@ -120,6 +124,7 @@ struct PhonePhotoFeedView: View {
                     )
                 }
             }
+            .toolbar(collageAuswahl.istAktiv ? .hidden : .visible, for: .tabBar)
             .animation(.spring(response: 0.28, dampingFraction: 0.85), value: collageAuswahl.istAktiv)
             .refreshable {
                 await feed.ladeVonVorne(apiClient: apiClient)
@@ -131,6 +136,56 @@ struct PhonePhotoFeedView: View {
                     apiClient: apiClient,
                     onDone: { collageAuswahl.beende() },
                     onPhotosChanged: { collageAuswahl.sync(ids: $0) }
+                )
+            }
+            .toolbar {
+                let gate = ScopeActionGate(rechte: connection.keyRechte)
+                if gate.canUploadAssets && !istOffline {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button {
+                                zeigtQuickPicker = true
+                            } label: {
+                                Label(String(localized: "Pick Photos…"), systemImage: "photo.on.rectangle.angled")
+                            }
+
+                            Button {
+                                zeigtReiseImport = true
+                            } label: {
+                                Label(String(localized: "New on This iPhone…"), systemImage: "iphone.and.arrow.forward")
+                            }
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel(String(localized: "Import from Apple Photos"))
+                    }
+                }
+            }
+            .phoneQuickImport(
+                isPresented: $zeigtQuickPicker,
+                apiClient: apiClient,
+                targetAlbumId: nil
+            ) { summary in
+                if summary.hatAenderungen {
+                    Task { await feed.ladeVonVorne(apiClient: apiClient) }
+                }
+            }
+            .sheet(isPresented: $zeigtReiseImport) {
+                let gate = ScopeActionGate(rechte: connection.keyRechte)
+                PhoneAppleImportSheet(
+                    apiClient: apiClient,
+                    festesZielAlbum: nil,
+                    verfuegbareAlben: alben,
+                    kannInAlbumLegen: gate.canAddToAlbum,
+                    onWechselZuManuell: {
+                        zeigtReiseImport = false
+                        zeigtQuickPicker = true
+                    },
+                    onImportiert: { summary in
+                        if summary.hatAenderungen {
+                            Task { await feed.ladeVonVorne(apiClient: apiClient) }
+                        }
+                    }
                 )
             }
         }

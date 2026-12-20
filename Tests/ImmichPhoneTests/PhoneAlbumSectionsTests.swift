@@ -14,13 +14,14 @@ private func album(
     angelegt: String = "2026-01-01T00:00:00.000Z",
     geaendert: String? = nil,
     inhaltAb: String? = nil,
-    inhaltBis: String? = nil
+    inhaltBis: String? = nil,
+    isPinned: Bool = false
 ) -> Album {
     Album(
         id: id, albumName: name, description: nil,
         createdAt: angelegt, updatedAt: geaendert ?? angelegt,
         startDate: inhaltAb, endDate: inhaltBis, assetCount: 0, albumThumbnailAssetId: nil,
-        shared: nil, hasSharedLink: nil, owner: nil
+        shared: nil, hasSharedLink: nil, owner: nil, isPinned: isPinned
     )
 }
 
@@ -381,6 +382,21 @@ struct PhoneAlbumSectionsSmartTests {
             abzeichen: gepinnt, suchtext: "✦", istOffline: true
         )
         #expect(nachPraefix.aufDemTelefon.isEmpty)
+    }
+
+    @Test("Angepinnte Alben (isPinned) schweben oben und behalten untereinander Inhalts-Sortierung")
+    func angepinnteAlbenGanzOben() {
+        let liste = [
+            album("e-new", "Neu", inhaltBis: "2026-10-01T00:00:00.000Z", isPinned: false),
+            album("e-pin-old", "Pin Alt", inhaltBis: "2020-01-01T00:00:00.000Z", isPinned: true),
+            album("e-mid", "Mitte", inhaltBis: "2024-05-01T00:00:00.000Z", isPinned: false),
+            album("e-pin-new", "Pin Neu", inhaltBis: "2023-06-01T00:00:00.000Z", isPinned: true),
+        ]
+        let abschnitte = PhoneAlbumSections.berechnen(
+            eigene: liste, geteilte: [],
+            abzeichen: [:], suchtext: "", istOffline: false
+        )
+        #expect(abschnitte.eigene.map(\.id) == ["e-pin-new", "e-pin-old", "e-new", "e-mid"])
     }
 
 }

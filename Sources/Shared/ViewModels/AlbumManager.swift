@@ -166,4 +166,38 @@ final class AlbumManager {
             }
         }
     }
+
+    /// Pinnt oder löst ein Album optimistisch und speichert die Änderung serverseitig sowie im Cache.
+    func setPinned(_ pinned: Bool, for albumId: String) async throws {
+        let oldAlbums = albums
+        let oldShared = sharedAlbums
+
+        if let idx = albums.firstIndex(where: { $0.id == albumId }) {
+            albums[idx] = albums[idx].withPinned(pinned)
+        } else if let idx = sharedAlbums.firstIndex(where: { $0.id == albumId }) {
+            sharedAlbums[idx] = sharedAlbums[idx].withPinned(pinned)
+        }
+
+        do {
+            try await apiClient.setAlbumPinned(id: albumId, isPinned: pinned)
+        } catch {
+            albums = oldAlbums
+            sharedAlbums = oldShared
+            throw error
+        }
+
+        if let modelContext {
+            let container = modelContext.container
+            Task.detached(priority: .utility) {
+                let bgContext = ModelContext(container)
+                bgContext.autosaveEnabled = false
+                let descriptor = FetchDescriptor<CachedAlbum>(
+                    predicate: #Predicate<CachedAlbum> { $0.albumId == albumId }
+                )
+                guard let cached = try? bgContext.fetch(descriptor).first else { return }
+                cached.isPinned = pinned
+                try? bgContext.save()
+            }
+        }
+    }
 }

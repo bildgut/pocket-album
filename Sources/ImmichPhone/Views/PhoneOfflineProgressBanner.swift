@@ -61,15 +61,86 @@ struct PhoneOfflineProgressBanner: View {
     private static let abbrechenText = String(localized: "Cancel")
 }
 
-/// Was die Leiste am unteren Rand zeigt. Offline schlägt Laden: Ohne Netz ist ein
-/// Ladebalken eine falsche Auskunft, und „Offline“ soll auf jedem Reiter stehen,
-/// nicht nur im Fotos-Reiter (Gerätebefund 26.10.2026).
+/// Was die Leiste am unteren Rand zeigt. Offline schlägt alles; ein laufender
+/// Upload steht über einem Hintergrund-Offline-Lauf, damit der Nutzer seinen
+/// aktiv gestarteten Import jederzeit abbrechen kann.
 enum PhoneStatusLeiste: Equatable {
-    case keine, offline, laden
+    case keine, offline, laden, hochladen
 
-    static func art(istOffline: Bool, laeuft: Bool) -> PhoneStatusLeiste {
+    static func art(istOffline: Bool, laeuft: Bool, laedtHoch: Bool = false) -> PhoneStatusLeiste {
         if istOffline { return .offline }
+        if laedtHoch { return .hochladen }
         return laeuft ? .laden : .keine
+    }
+}
+
+/// Zeigt einen laufenden Apple-Fotos-Upload über alle Reiter hinweg.
+struct PhoneImportProgressBanner: View {
+    var fortschritt: PhoneImportFortschritt
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if fortschritt.gesamt > 0 {
+                    ProgressView(value: fortschritt.fortschritt)
+                        .progressViewStyle(.linear)
+                        .tint(Marke.akzent)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                    Spacer(minLength: 0)
+                }
+
+                Button(Self.abbrechenText) { fortschritt.abbrechen() }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .disabled(fortschritt.brichtAb)
+            }
+
+            Text(fortschritt.statusText)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+        .overlay(alignment: .top) {
+            Divider()
+        }
+    }
+
+    private static let abbrechenText = String(localized: "Cancel")
+}
+
+/// Kurze Quittung nach Abschluss eines Imports (antippbar zum Ausblenden).
+private struct PhoneImportErgebnisBanner: View {
+    let summary: PhoneImportZusammenfassung
+    let onSchliessen: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: summary.fehlgeschlagen > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(summary.fehlgeschlagen > 0 ? Color.orange : Color.green)
+            Text(summary.kurzText)
+                .font(.caption)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+            Button(action: onSchliessen) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+        .overlay(alignment: .top) {
+            Divider()
+        }
     }
 }
 
@@ -115,15 +186,19 @@ struct PhoneOfflineLeiste: View {
 }
 
 /// Bettet am unteren Rand (`safeAreaInset`) die Offline-Leiste ein, sobald die App
-/// offline ist, sonst den Ladebalken eines laufenden Offline-Downloads
-/// (`OfflineSyncProgress.isActive`).
+/// offline ist, sonst den Upload- oder Offline-Download-Ladebalken.
 @MainActor
 struct PhoneOfflineProgressBannerModifier: ViewModifier {
     var fortschritt: OfflineSyncProgress = .shared
+    var importFortschritt: PhoneImportFortschritt = .shared
     @Environment(ConnectionManager.self) private var connection
 
     private var art: PhoneStatusLeiste {
-        .art(istOffline: connection.state.isOffline, laeuft: fortschritt.isActive)
+        .art(
+            istOffline: connection.state.isOffline,
+            laeuft: fortschritt.isActive,
+            laedtHoch: importFortschritt.istAktiv
+        )
     }
 
     func body(content: Content) -> some View {
@@ -133,14 +208,25 @@ struct PhoneOfflineProgressBannerModifier: ViewModifier {
                 case .offline:
                     PhoneOfflineLeiste()
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                case .hochladen:
+                    PhoneImportProgressBanner(fortschritt: importFortschritt)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 case .laden:
                     PhoneOfflineProgressBanner(fortschritt: fortschritt)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 case .keine:
-                    EmptyView()
+                    if let summary = importFortschritt.letzteZusammenfassung {
+                        PhoneImportErgebnisBanner(summary: summary) {
+                            importFortschritt.verwerfeZusammenfassung()
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        EmptyView()
+                    }
                 }
             }
             .animation(.snappy, value: art)
+            .animation(.snappy, value: importFortschritt.letzteZusammenfassung)
     }
 }
 

@@ -43,6 +43,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>This app connects to your Immich server on your local network or via VPN.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Pocket Album reads your selected photos and videos to detect new items and upload originals to your Immich server.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

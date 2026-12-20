@@ -3,6 +3,14 @@ import CoreGraphics
 import ImageIO
 import Nuke
 
+/// Dauerhafte Bildladefehler (kein vorübergehender Netzausfall) — solche Assets
+/// werden übersprungen und als ``InfoBildBefund/ergebnisFehlt`` vermerkt, statt
+/// das Fehler-Netz des Scanners auszulösen.
+enum InfoBildBildQuelleFehler: Error, Equatable, Sendable {
+    case nichtVorhanden
+    case nichtDekodierbar
+}
+
 /// Woher die Bilder kommen. Hinter einem Protokoll, damit die Tests ohne Server laufen.
 protocol InfoBildBildQuelle: Sendable {
     /// 250 px für den Vorfilter — klein genug, um die ganze Mediathek zu laden.
@@ -71,9 +79,34 @@ struct ServerBildQuelle: InfoBildBildQuelle {
                   kCGImageSourceCreateThumbnailWithTransform: true,
               ] as CFDictionary)
         else {
-            throw URLError(.cannotDecodeContentData)
+            throw InfoBildBildQuelleFehler.nichtDekodierbar
         }
         return bild
+    }
+
+    /// Übersetzt dauerhafte Nuke-Ladefehler (HTTP 404/410 oder leere Antwort) in
+    /// ``InfoBildBildQuelleFehler``, lässt aber Netzausfälle und 5xx unangetastet.
+    static func klassifiziere(fehler: any Error) -> any Error {
+        if let pipelineFehler = fehler as? ImagePipeline.Error {
+            switch pipelineFehler {
+            case .dataLoadingFailed(let innen):
+                return klassifiziereLadefehler(innen, urspruenglich: fehler)
+            case .dataIsEmpty:
+                return InfoBildBildQuelleFehler.nichtDekodierbar
+            default:
+                return fehler
+            }
+        }
+        return klassifiziereLadefehler(fehler, urspruenglich: fehler)
+    }
+
+    private static func klassifiziereLadefehler(_ fehler: any Error, urspruenglich: any Error) -> any Error {
+        if let ladefehler = fehler as? DataLoader.Error,
+           case .statusCodeUnacceptable(let status) = ladefehler,
+           status == 404 || status == 410 {
+            return InfoBildBildQuelleFehler.nichtVorhanden
+        }
+        return urspruenglich
     }
 
     private func daten(url: URL, cacheSchreiben: Bool) async throws -> Data {
@@ -83,14 +116,22 @@ struct ServerBildQuelle: InfoBildBildQuelle {
             // `.low`: Der Hintergrundlauf darf das Nachladen sichtbarer Kacheln
             // (Standardpriorität `.normal`) nicht verdrängen.
             let anfrage = ImageRequest(url: url, priority: .low, options: optionen)
-            return try await pipeline.data(for: anfrage).0
+            do {
+                return try await pipeline.data(for: anfrage).0
+            } catch {
+                throw Self.klassifiziere(fehler: error)
+            }
         }
 
         var request = URLRequest(url: url)
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         let (daten, antwort) = try await URLSession.shared.data(for: request, delegate: SichereWeiterleitung.shared)
-        guard (antwort as? HTTPURLResponse)?.statusCode == 200 else {
-            throw URLError(.cannotDecodeContentData)
+        let status = (antwort as? HTTPURLResponse)?.statusCode
+        if status == 404 || status == 410 {
+            throw InfoBildBildQuelleFehler.nichtVorhanden
+        }
+        guard status == 200 else {
+            throw URLError(.badServerResponse)
         }
         return daten
     }

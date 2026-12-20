@@ -26,9 +26,14 @@ struct PhoneCollageOverlayPill: View {
     var auswahl: PhoneCollageAuswahl
     var onErstellen: () -> Void
 
+    private static let endSelectionLabel = String(localized: "End Selection")
+    private static let minPhotosHint = String(localized: "At least 1 photo")
+    private static let openStudioLabel = String(localized: "Open Studio")
+    private static let createBentoLabel = String(localized: "Create Bento")
+
     var body: some View {
         if auswahl.istAktiv {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 Button {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                         auswahl.beende()
@@ -37,20 +42,21 @@ struct PhoneCollageOverlayPill: View {
                     Image(systemName: "xmark")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 30, height: 30)
                         .background(.quaternary.opacity(0.6), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Auswahl beenden")
+                .accessibilityLabel(Self.endSelectionLabel)
 
                 VStack(alignment: .leading, spacing: 1) {
                     let zaehler = "\(auswahl.anzahl)/\(BentoCollageLimits.maxPhotos)"
-                    Text(zaehler)
+                    Text(verbatim: zaehler)
                         .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
                     if !auswahl.istBereitFuerCollage {
-                        let hinweis = "Mind. 1 Foto"
-                        Text(hinweis)
+                        Text(Self.minPhotosHint)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -59,7 +65,7 @@ struct PhoneCollageOverlayPill: View {
                 Spacer(minLength: 4)
 
                 Button(action: onErstellen) {
-                    let buttonTitle = auswahl.anzahl == 1 ? "Studio öffnen" : "Bento erstellen"
+                    let buttonTitle = auswahl.anzahl == 1 ? Self.openStudioLabel : Self.createBentoLabel
                     let buttonIcon = auswahl.anzahl == 1 ? "sparkles.rectangle.stack" : "rectangle.3.group"
                     Label(buttonTitle, systemImage: buttonIcon)
                         .font(.subheadline.weight(.semibold))
@@ -74,13 +80,13 @@ struct PhoneCollageOverlayPill: View {
                 .buttonStyle(.plain)
                 .disabled(!auswahl.istBereitFuerCollage)
             }
-            .padding(.leading, 12)
-            .padding(.trailing, 6)
-            .padding(.vertical, 6)
+            .padding(.leading, 6)
+            .padding(.trailing, 8)
+            .padding(.vertical, 4)
             .glassEffect(.regular.interactive(), in: .capsule)
             .shadow(color: .black.opacity(0.16), radius: 14, y: 6)
             .padding(.horizontal, 16)
-            .padding(.bottom, 12)
+            .padding(.bottom, 8)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }

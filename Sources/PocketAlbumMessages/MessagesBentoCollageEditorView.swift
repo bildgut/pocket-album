@@ -298,29 +298,41 @@ struct MessagesBentoCollageEditorView: View {
                 .font(.caption)
                 .buttonStyle(.borderless)
             } else if viewModel.variantCount > 1 {
-                HStack(spacing: 4) {
-                    Text(verbatim: "Variante")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    ForEach(0..<viewModel.variantCount, id: \.self) { idx in
-                        let active = (viewModel.config.layoutVariant % viewModel.variantCount) == idx
-                        Button {
-                            viewModel.config.layoutVariant = idx
-                        } label: {
-                            Text(verbatim: "\(idx + 1)")
-                                .font(.caption.weight(.semibold))
-                                .frame(minWidth: 28, minHeight: 26)
-                                .background(
-                                    active ? Self.accent.opacity(0.18) : Color(.secondarySystemBackground),
-                                    in: RoundedRectangle(cornerRadius: 6)
-                                )
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(active ? Self.accent : .clear, lineWidth: 1.5))
+                let names = viewModel.variantNames
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(0..<viewModel.variantCount, id: \.self) { idx in
+                            let active = (viewModel.config.layoutVariant % viewModel.variantCount) == idx
+                            let name = idx < names.count ? names[idx] : "\(idx + 1)"
+                            Button {
+                                viewModel.config.layoutVariant = idx
+                            } label: {
+                                Text(verbatim: name)
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 8)
+                                    .frame(minHeight: 26)
+                                    .background(
+                                        active ? Self.accent.opacity(0.18) : Color(.secondarySystemBackground),
+                                        in: Capsule()
+                                    )
+                                    .overlay(Capsule().stroke(active ? Self.accent : .clear, lineWidth: 1.5))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
-            Spacer()
+            Spacer(minLength: 4)
+            Button {
+                viewModel.shuffleLook()
+            } label: {
+                Image(systemName: "shuffle")
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 28, height: 26)
+                    .background(Color(.secondarySystemBackground), in: Capsule())
+            }
+            .buttonStyle(.plain)
         }
         .frame(height: 36)
     }
@@ -374,8 +386,10 @@ struct MessagesBentoCollageEditorView: View {
                                 viewModel.config.theme = theme
                             } label: {
                                 VStack(spacing: 4) {
-                                    Circle()
-                                        .fill(Color(
+                                Circle()
+                                    .fill(theme == .adaptiveDark
+                                        ? Color(red: 0.12, green: 0.11, blue: 0.22)
+                                        : Color(
                                             red: theme.backgroundRGB.r,
                                             green: theme.backgroundRGB.g,
                                             blue: theme.backgroundRGB.b

@@ -320,7 +320,7 @@ final class AssetRepository {
         cachedAssets = apiAssets
         isLocalPagingEnabled = false
         localOffset = apiAssets.count
-        localVisibleTotal = page.total ?? apiAssets.count
+        localVisibleTotal = apiAssets.count
         recomputeDerivedArrays()
         totalCount = localVisibleTotal
         hasMore = page.nextPage != nil && !(page.nextPage?.isEmpty ?? true)
@@ -334,7 +334,7 @@ final class AssetRepository {
         let items = page.items ?? []
         apiAssets.append(contentsOf: items)
         cachedAssets = apiAssets
-        totalCount = page.total ?? apiAssets.count
+        totalCount = apiAssets.count
         if page.nextPage == nil || page.nextPage?.isEmpty == true {
             hasMore = false
         }

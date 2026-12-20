@@ -115,6 +115,7 @@ struct PhoneAlbumSections {
     /// Neuzeichnen die Plätze tauschen.
     static func nachInhalt(_ alben: [Album]) -> [Album] {
         alben.sorted { links, rechts in
+            if links.isPinned != rechts.isPinned { return links.isPinned }
             let a = sortierschluessel(fuer: links)
             let b = sortierschluessel(fuer: rechts)
             if a != b { return a > b }

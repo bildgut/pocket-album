@@ -170,6 +170,10 @@ struct PhoneAssetView: View {
         }
     }
 
+    private var showsTopActionButtons: Bool {
+        aktuellerEintrag?.isVideo == true && videoPlayback.itemID != nil
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let height = max(proxy.size.height, 1)
@@ -183,7 +187,7 @@ struct PhoneAssetView: View {
                 PageDismissPull.dragScale(for: $0, containerHeight: height)
             } ?? 1.0
 
-            ZStack(alignment: .topTrailing) {
+            ZStack {
                 Color.black
                     .opacity(backdropAlpha)
                     .ignoresSafeArea()
@@ -232,38 +236,60 @@ struct PhoneAssetView: View {
                 .onChange(of: eintraege.map(\.id)) {
                     seiten = PhoneEinzelbildSeiten.abgleich(alt: seiten, neu: eintraege, aktuell: aktuelleId)
                 }
+            }
+            .overlay(alignment: .top) {
+                if showsChrome {
+                    VStack(spacing: 8) {
+                        HStack(alignment: .center, spacing: 8) {
+                            if let eintrag = aktuellerEintrag,
+                               !eintrag.isVideo,
+                               let liveController = activeLiveController,
+                               liveController.isLivePhoto {
+                                PhoneLivePhotoBadge(controller: liveController)
+                            }
 
-                // Oben links: LIVE-Badge (nur auf Live-Photo-Bildseiten)
-                if showsChrome,
-                   let eintrag = aktuellerEintrag,
-                   !eintrag.isVideo,
-                   let liveController = activeLiveController,
-                   liveController.isLivePhoto {
-                    PhoneLivePhotoBadge(controller: liveController)
-                        .padding(.leading, 16)
-                        .padding(.top, 8)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .transition(.opacity)
-                }
+                            Spacer(minLength: 8)
 
-                // Oben mittig: kurze Rückmeldung beim Umschalten von „viewer.livePhotosStill“
-                if showsChrome, let notice = activeLiveController?.liveNotice {
-                    PhoneLivePhotoNoticeView(notice: notice) { dismissed in
-                        withAnimation(.easeIn(duration: 0.25)) {
-                            activeLiveController?.dismissNotice(dismissed)
+                            if showsTopActionButtons, let eintrag = aktuellerEintrag {
+                                aktionsKapsel(eintrag: eintrag)
+                            }
+
+                            schliessenKnopf
+                        }
+
+                        if showsTopActionButtons && !serverVerfuegbar && aktuellerEintrag != nil && hatSchreibknoepfe {
+                            HStack {
+                                Spacer()
+                                offlineHinweisKapsel
+                            }
+                        }
+
+                        if let notice = activeLiveController?.liveNotice {
+                            PhoneLivePhotoNoticeView(notice: notice) { dismissed in
+                                withAnimation(.easeIn(duration: 0.25)) {
+                                    activeLiveController?.dismissNotice(dismissed)
+                                }
+                            }
                         }
                     }
-                    .padding(.top, 56)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
                     .transition(.opacity)
+                    .accessibilityElement(children: .contain)
                 }
-
-                // Oben rechts: Info, Teilen, Favorit, Papierkorb, Schließen
-                if showsChrome {
-                    aktionsleiste
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .transition(.opacity)
+            }
+            .overlay(alignment: .bottom) {
+                if showsChrome, !showsTopActionButtons, let eintrag = aktuellerEintrag {
+                    VStack(spacing: 10) {
+                        if !serverVerfuegbar && hatSchreibknoepfe {
+                            offlineHinweisKapsel
+                        }
+                        aktionsKapsel(eintrag: eintrag)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                    .transition(.opacity)
+                    .accessibilityElement(children: .contain)
                 }
             }
         }
@@ -501,69 +527,72 @@ struct PhoneAssetView: View {
 
     // MARK: - Aktionsleiste
 
-    private var aktionsleiste: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            HStack(spacing: 6) {
-                if let eintrag = aktuellerEintrag {
-                    leistenknopf(
-                        symbol: "info.circle",
-                        beschriftung: Self.infoText,
-                        aktion: .info
-                    ) {
-                        zeigtInfo = true
-                    }
-                    leistenknopf(
-                        symbol: "square.and.arrow.up",
-                        beschriftung: Self.teilenText,
-                        aktion: .teilen
-                    ) {
-                        teile(eintrag)
-                    }
-                    if connection.keyRechte.darf(KeyRechte.favorit) {
-                        leistenknopf(
-                            symbol: istFavorit(eintrag) ? "star.fill" : "star",
-                            beschriftung: istFavorit(eintrag) ? Self.favoritEntfernenText : Self.favoritSetzenText,
-                            aktion: .favorit,
-                            farbe: istFavorit(eintrag) ? Theme.favorite : .white,
-                            aktiv: serverVerfuegbar
-                        ) {
-                            schalteFavorit(eintrag)
-                        }
-                    }
-                    if connection.keyRechte.darf(KeyRechte.loeschen) {
-                        leistenknopf(
-                            symbol: "trash",
-                            beschriftung: Self.loeschenText,
-                            aktion: .loeschen,
-                            aktiv: serverVerfuegbar
-                        ) {
-                            zeigtLoeschfrage = true
-                        }
-                    }
-                }
-                Button {
-                    schliesseEinzelbild()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(10)
-                        .background(.thinMaterial, in: Circle())
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(Self.schliessenText)
+    private var schliessenKnopf: some View {
+        Button {
+            schliesseEinzelbild()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Self.schliessenText)
+    }
+
+    private var offlineHinweisKapsel: some View {
+        Text(verbatim: Self.offlineHinweis)
+            .font(.caption2)
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .glassEffect(.regular, in: .capsule)
+    }
+
+    private func aktionsKapsel(eintrag: PhoneAlbumGridEintrag) -> some View {
+        HStack(spacing: 4) {
+            leistenknopf(
+                symbol: "square.and.arrow.up",
+                beschriftung: Self.teilenText,
+                aktion: .teilen
+            ) {
+                teile(eintrag)
             }
-            if !serverVerfuegbar && aktuellerEintrag != nil && hatSchreibknoepfe {
-                Text(verbatim: Self.offlineHinweis)
-                    .font(.caption2)
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.trailing)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.thinMaterial, in: Capsule())
+            if connection.keyRechte.darf(KeyRechte.favorit) {
+                leistenknopf(
+                    symbol: istFavorit(eintrag) ? "star.fill" : "star",
+                    beschriftung: istFavorit(eintrag) ? Self.favoritEntfernenText : Self.favoritSetzenText,
+                    aktion: .favorit,
+                    farbe: istFavorit(eintrag) ? Theme.favorite : .white,
+                    aktiv: serverVerfuegbar
+                ) {
+                    schalteFavorit(eintrag)
+                }
+            }
+            leistenknopf(
+                symbol: "info.circle",
+                beschriftung: Self.infoText,
+                aktion: .info
+            ) {
+                zeigtInfo = true
+            }
+            if connection.keyRechte.darf(KeyRechte.loeschen) {
+                leistenknopf(
+                    symbol: "trash",
+                    beschriftung: Self.loeschenText,
+                    aktion: .loeschen,
+                    aktiv: serverVerfuegbar
+                ) {
+                    zeigtLoeschfrage = true
+                }
             }
         }
+        .padding(.horizontal, 6)
+        .frame(height: 48)
+        .glassEffect(.regular.interactive(), in: .capsule)
     }
 
     private func leistenknopf(
@@ -584,9 +613,6 @@ struct PhoneAssetView: View {
                         .foregroundStyle(aktiv ? farbe : Color.white.opacity(0.35))
                 }
             }
-            .frame(width: 20, height: 20)
-            .padding(10)
-            .background(.thinMaterial, in: Circle())
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
@@ -887,6 +913,7 @@ private struct PhoneAssetPage: View {
     @State private var pruefungAbgeschlossen = false
 
     @State private var liveController = PhoneLivePhotoController()
+    @AppStorage(HDRImageDecoder.enabledKey, store: AppEnvironment.defaults) private var showHDR = true
 
     var body: some View {
         Group {
@@ -1030,7 +1057,11 @@ private struct PhoneAssetPage: View {
         AppLogger.library.info("Einzelbild \(id, privacy: .public): Quelle \(quelle.protokollName, privacy: .public)")
 
         if quelle.istLokal {
-            if let decoded = await Self.heruntergerechnetesBild(bei: quelle.url, laengsteKante: Self.maxKantenlaenge) {
+            if let decoded = await Self.heruntergerechnetesBild(
+                bei: quelle.url,
+                laengsteKante: Self.maxKantenlaenge,
+                allowHDR: showHDR
+            ) {
                 guard !Task.isCancelled else { return }
                 displayImage = decoded
                 pruefungAbgeschlossen = true
@@ -1041,12 +1072,40 @@ private struct PhoneAssetPage: View {
 
         if let fernURL = connection.apiClient?.thumbnailURL(assetId: id, size: .preview) {
             let pipeline = connection.imagePipeline ?? .shared
-            do {
-                let remoteImage = try await pipeline.image(for: fernURL)
-                guard !Task.isCancelled else { return }
-                displayImage = remoteImage
-            } catch {
-                guard !Task.isCancelled else { return }
+            var geladen: UIImage?
+            var versuch = 0
+            while !Task.isCancelled {
+                do {
+                    geladen = try await pipeline.image(for: fernURL)
+                    break
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    guard let pause = PhoneThumbnailWiederholung.naechstePause(
+                        versuch: versuch,
+                        zustand: connection.state
+                    ) else {
+                        break
+                    }
+                    versuch += 1
+                    try? await Task.sleep(for: pause)
+                    guard !Task.isCancelled else { return }
+                    pipeline.cache.removeCachedImage(for: ImageRequest(url: fernURL))
+                }
+            }
+            guard !Task.isCancelled else { return }
+            if let geladen {
+                displayImage = geladen
+                if showHDR, let (previewData, _) = try? await pipeline.data(for: ImageRequest(url: fernURL)) {
+                    guard !Task.isCancelled else { return }
+                    let hdrResult = await Task.detached(priority: .userInitiated) {
+                        HDRImageDecoder.decodeHDR(data: previewData, maxPixelSize: Int(Self.maxKantenlaenge))
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    if let hdrCGImage = hdrResult.image {
+                        displayImage = UIImage(cgImage: hdrCGImage)
+                    }
+                }
+            } else {
                 bildLadeFehler = (displayImage == nil)
             }
         } else {
@@ -1072,14 +1131,21 @@ private struct PhoneAssetPage: View {
 
     private static let maxKantenlaenge: CGFloat = 3000
 
-    private static func heruntergerechnetesBild(bei url: URL, laengsteKante: CGFloat) async -> UIImage? {
+    private static func heruntergerechnetesBild(bei url: URL, laengsteKante: CGFloat, allowHDR: Bool) async -> UIImage? {
         await Task.detached(priority: .userInitiated) {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-            let options: [CFString: Any] = [
+            var options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: laengsteKante
             ]
+            if allowHDR && HDRImageDecoder.hasHDRMetadata(source: source) {
+                var hdrOptions = options
+                hdrOptions[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR
+                if let hdrImage = CGImageSourceCreateThumbnailAtIndex(source, 0, hdrOptions as CFDictionary) {
+                    return UIImage(cgImage: hdrImage)
+                }
+            }
             guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
                 return nil
             }

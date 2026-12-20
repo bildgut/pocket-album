@@ -109,6 +109,15 @@ enum BentoAnalogFilmRenderer {
                 saliencyById: saliencyById,
                 cropRectProvider: cropRectProvider
             )
+        case .halfFrame:
+            return renderHalfFrame(
+                images: images,
+                photos: photos,
+                config: config,
+                canvasSize: canvasSize,
+                saliencyById: saliencyById,
+                cropRectProvider: cropRectProvider
+            )
         case .contactSheet:
             return renderContactSheet(
                 images: images,
@@ -137,8 +146,9 @@ enum BentoAnalogFilmRenderer {
         guard let ctx = makeTopLeftContext(size: canvasSize, colorSpace: colorSpace) else { return nil }
 
         let minDim = min(canvasSize.width, canvasSize.height)
-        let variant = ((config.layoutVariant % 2) + 2) % 2
-        let isDarkBackdrop = variant == 1
+        let variant = ((config.layoutVariant % 3) + 3) % 3
+        let isDarkBackdrop = variant >= 1
+        let isFullFrameStrip = variant == 2
         let tableRGB = isDarkBackdrop
             ? BentoRGB(r: 0.055, g: 0.055, b: 0.060)
             : BentoRGB(r: 0.953, g: 0.941, b: 0.914) // Warmer Leuchttisch #F3F0E9
@@ -146,9 +156,15 @@ enum BentoAnalogFilmRenderer {
             ? BentoRGB(r: 0.115, g: 0.118, b: 0.128) // Subtile Leuchtplatte hinter Löchern im Dark Scan
             : tableRGB
 
-        // 1. Leuchttisch-Hintergrund
+        // 1. Leuchttisch-Hintergrund + subtile Oberflächen-Textur
+        let canvasRect35 = CGRect(origin: .zero, size: canvasSize)
         ctx.setFillColor(cgColor(tableRGB, in: colorSpace))
-        ctx.fill(CGRect(origin: .zero, size: canvasSize))
+        ctx.fill(canvasRect35)
+        if isDarkBackdrop {
+            BentoTextureLibrary.drawTexture(.filmDust, in: ctx, rect: canvasRect35, blendMode: .screen, alpha: 0.16)
+        } else {
+            BentoTextureLibrary.drawTexture(.cottonPaper, in: ctx, rect: canvasRect35, blendMode: .multiply, alpha: 0.16)
+        }
 
         let photo = photos.first
         let image = images.first ?? nil
@@ -156,7 +172,7 @@ enum BentoAnalogFilmRenderer {
 
         let hasHeader = config.metadata.hasVisibleHeader && !isDarkBackdrop
         let captionReserve: CGFloat = hasHeader ? round(minDim * 0.105) : 0
-        let outerMargin = round(minDim * (isDarkBackdrop ? 0.032 : 0.068))
+        let outerMargin = round(minDim * (isFullFrameStrip ? 0.012 : (isDarkBackdrop ? 0.032 : 0.068)))
 
         let availRect = CGRect(
             x: outerMargin,
@@ -167,12 +183,13 @@ enum BentoAnalogFilmRenderer {
 
         // Exakte 35mm-Proportion: Bandhöhe 35 mm, Frame 36×24 mm
         let stripRect: CGRect
-        if isPortraitPhoto {
-            // Hochformat-Filmstreifen (35 mm breit × ~52 mm lang)
+        if isFullFrameStrip {
+            let stripAspect: CGFloat = isPortraitPhoto ? (35.0 / 54.0) : (54.0 / 35.0)
+            stripRect = fittedRect(in: availRect, aspect: stripAspect)
+        } else if isPortraitPhoto {
             let stripAspect: CGFloat = 35.0 / 50.0
             stripRect = fittedRect(in: availRect, aspect: stripAspect)
         } else {
-            // Querformat-Filmstreifen (~52 mm lang × 35 mm hoch)
             let stripAspect: CGFloat = 50.0 / 35.0
             stripRect = fittedRect(in: availRect, aspect: stripAspect)
         }
@@ -191,7 +208,7 @@ enum BentoAnalogFilmRenderer {
         // damit danach Unified Grain + Black-Point-Match nur auf den Filmstreifen (oder nahtlos) wirken!
         let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
         let saliency = photo.flatMap { saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
-        let frameNumber = 14
+        let frameNumber = dynamicFrameNumber(seed: photo?.id ?? "35mm")
 
         if let stripCG = render35mmStripImage(
             size: stripRect.size,
@@ -233,13 +250,17 @@ enum BentoAnalogFilmRenderer {
             )
         }
 
+        if !config.filmStock.isMonochrome && (config.filmStock == .gold200 || config.filmFinish == .analog) {
+            BentoTextureLibrary.drawTexture(.lightLeak, in: ctx, rect: stripRect, blendMode: .screen, alpha: 0.18)
+        }
+
         guard let out = ctx.makeImage() else { return nil }
         let layout = BentoLayoutResult(
             canvasSize: canvasSize,
             gridRect: stripRect,
             headerRect: headerRect,
             slotRects: [stripRect],
-            variantCount: 2,
+            variantCount: 3,
             appliedVariant: variant
         )
         return (out, layout)
@@ -459,8 +480,14 @@ enum BentoAnalogFilmRenderer {
             ? BentoRGB(r: 0.055, g: 0.055, b: 0.060)
             : BentoRGB(r: 0.961, g: 0.949, b: 0.922) // Museumspapier #F5F2EB
 
+        let canvasRect120 = CGRect(origin: .zero, size: canvasSize)
         ctx.setFillColor(cgColor(backdropRGB, in: colorSpace))
-        ctx.fill(CGRect(origin: .zero, size: canvasSize))
+        ctx.fill(canvasRect120)
+        if isDarkScan {
+            BentoTextureLibrary.drawTexture(.filmDust, in: ctx, rect: canvasRect120, blendMode: .screen, alpha: 0.16)
+        } else {
+            BentoTextureLibrary.drawTexture(.cottonPaper, in: ctx, rect: canvasRect120, blendMode: .multiply, alpha: 0.16)
+        }
 
         let photo = photos.first
         let image = images.first ?? nil
@@ -627,7 +654,164 @@ enum BentoAnalogFilmRenderer {
         return base
     }
 
-    // MARK: - 3. 35mm Kontaktbogen (Contact Sheet + Wachsstift-Kringel ums Hero)
+    // MARK: - 3. Half-Frame & Mehr-Bild-35mm-Filmstreifen
+
+    private static func renderHalfFrame(
+        images: [CGImage?],
+        photos: [BentoPhotoInput],
+        config: BentoCollageConfig,
+        canvasSize: CGSize,
+        saliencyById: [String: CGPoint],
+        cropRectProvider: (CGSize, CGSize, CGPoint, BentoSlotCrop) -> CGRect
+    ) -> (image: CGImage, layout: BentoLayoutResult)? {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = makeTopLeftContext(size: canvasSize, colorSpace: colorSpace) else { return nil }
+
+        let variant = ((config.layoutVariant % 3) + 3) % 3
+        let minDim = min(canvasSize.width, canvasSize.height)
+        let isVerticalStrip = (variant == 2)
+        let isMultiStrip = (variant == 1)
+
+        let tableRGB = variant == 2
+            ? BentoRGB(r: 0.055, g: 0.055, b: 0.060)
+            : BentoRGB(r: 0.953, g: 0.941, b: 0.914)
+        let holeColor = variant == 2
+            ? BentoRGB(r: 0.115, g: 0.118, b: 0.128)
+            : tableRGB
+
+        let canvasRectHF = CGRect(origin: .zero, size: canvasSize)
+        ctx.setFillColor(cgColor(tableRGB, in: colorSpace))
+        ctx.fill(canvasRectHF)
+        if isVerticalStrip {
+            BentoTextureLibrary.drawTexture(.filmDust, in: ctx, rect: canvasRectHF, blendMode: .screen, alpha: 0.16)
+        } else {
+            BentoTextureLibrary.drawTexture(.cottonPaper, in: ctx, rect: canvasRectHF, blendMode: .multiply, alpha: 0.16)
+        }
+
+        let hasHeader = config.metadata.hasVisibleHeader && variant != 2
+        let captionReserve: CGFloat = hasHeader ? round(minDim * 0.105) : 0
+        let outerMargin = round(minDim * (variant == 2 ? 0.036 : 0.064))
+        let availRect = CGRect(
+            x: outerMargin,
+            y: outerMargin,
+            width: max(60, canvasSize.width - 2 * outerMargin),
+            height: max(60, canvasSize.height - 2 * outerMargin - captionReserve)
+        )
+
+        let slotCount = variant == 0 ? 2 : min(3, max(2, max(images.count, photos.count)))
+        let stripAspect: CGFloat = isVerticalStrip
+            ? (35.0 / CGFloat(38 * slotCount))
+            : (isMultiStrip ? (CGFloat(42 * slotCount) / 35.0) : (52.0 / 35.0))
+        let stripRect = fittedRect(in: availRect, aspect: stripAspect)
+
+        if variant != 2 {
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: round(minDim * 0.012)), blur: round(minDim * 0.024), color: CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0.22])!)
+            ctx.setFillColor(cgColor(config.filmStock.carrierBaseRGB, in: colorSpace))
+            ctx.fill(stripRect)
+            ctx.restoreGState()
+        }
+
+        drawCarrierBase(in: stripRect, stock: config.filmStock, colorSpace: colorSpace, ctx: ctx)
+
+        let baseFrame = dynamicFrameNumber(seed: photos.first?.id ?? "hf")
+        var slotRects: [CGRect] = []
+        var allSprockets: [CGRect] = []
+
+        if isVerticalStrip {
+            let bandW = stripRect.width * (5.5 / 35.0)
+            let gap = max(4, round(stripRect.height * 0.024))
+            let endMargin = gap * 1.4
+            let cellH = (stripRect.height - 2 * endMargin - CGFloat(slotCount - 1) * gap) / CGFloat(slotCount)
+            let cellW = stripRect.width - 2 * bandW
+
+            for idx in 0..<slotCount {
+                let y = stripRect.minY + endMargin + CGFloat(idx) * (cellH + gap)
+                let gateRect = CGRect(x: stripRect.minX + bandW, y: y, width: cellW, height: cellH)
+                slotRects.append(gateRect)
+
+                let baseTop = sprocketRects35mm(frameSpanX: y, frameWidth: cellH, bandMinY: stripRect.minX, bandHeight: bandW, isTopRow: true)
+                let baseBot = sprocketRects35mm(frameSpanX: y, frameWidth: cellH, bandMinY: stripRect.maxX - bandW, bandHeight: bandW, isTopRow: false)
+                allSprockets += baseTop.map { CGRect(x: $0.minY, y: $0.minX, width: $0.height, height: $0.width) }
+                allSprockets += baseBot.map { CGRect(x: $0.minY, y: $0.minX, width: $0.height, height: $0.width) }
+
+                let photo = idx < photos.count ? photos[idx] : nil
+                let image = idx < images.count ? images[idx] : nil
+                let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
+                let saliency = photo.flatMap { saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
+                drawImageWithFilmGate(image: image, seedKey: photo?.id ?? "hf-\(idx)", slotIndex: idx, gateRect: gateRect, stock: config.filmStock, finish: config.filmFinish, roughnessRatio: 0.0006, saliency: saliency, crop: crop, cropRectProvider: cropRectProvider, colorSpace: colorSpace, ctx: ctx)
+                drawRotatedOpticalEdgeText("\(baseFrame + idx)A", origin: CGPoint(x: stripRect.minX + bandW * 0.14, y: gateRect.maxY - 6), angle: -.pi / 2, fontSize: max(6.5, bandW * 0.22), color: config.filmStock.edgeMarkingRGB, colorSpace: colorSpace, ctx: ctx)
+            }
+        } else {
+            let bandH = stripRect.height * (5.5 / 35.0)
+            let sideMargin = round(stripRect.width * 0.055)
+            let septumGap = variant == 0 ? max(3, round(stripRect.width * 0.014)) : max(4, round(stripRect.width * 0.022))
+            let totalInnerW = stripRect.width - 2 * sideMargin
+            let cellW = (totalInnerW - CGFloat(slotCount - 1) * septumGap) / CGFloat(slotCount)
+            let cellH = stripRect.height - 2 * bandH
+
+            for idx in 0..<slotCount {
+                let x = stripRect.minX + sideMargin + CGFloat(idx) * (cellW + septumGap)
+                let gateRect = CGRect(x: x, y: stripRect.minY + bandH, width: cellW, height: cellH)
+                slotRects.append(gateRect)
+
+                let spanW = variant == 0 ? (idx == 0 ? totalInnerW : 0) : cellW
+                if spanW > 0 {
+                    let spanX = variant == 0 ? (stripRect.minX + sideMargin) : x
+                    allSprockets += sprocketRects35mm(frameSpanX: spanX, frameWidth: spanW, bandMinY: stripRect.minY, bandHeight: bandH, isTopRow: true)
+                    allSprockets += sprocketRects35mm(frameSpanX: spanX, frameWidth: spanW, bandMinY: stripRect.maxY - bandH, bandHeight: bandH, isTopRow: false)
+                }
+
+                let photo = idx < photos.count ? photos[idx] : nil
+                let image = idx < images.count ? images[idx] : nil
+                let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
+                let saliency = photo.flatMap { saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
+                drawImageWithFilmGate(image: image, seedKey: photo?.id ?? "hf-\(idx)", slotIndex: idx, gateRect: gateRect, stock: config.filmStock, finish: config.filmFinish, roughnessRatio: 0.0006, saliency: saliency, crop: crop, cropRectProvider: cropRectProvider, colorSpace: colorSpace, ctx: ctx)
+
+                let codeText = variant == 0
+                    ? (idx == 0 ? "\(config.filmStock.edgeBrandText)  ▸ \(baseFrame)" : "\(baseFrame)A  ·  HALF FRAME")
+                    : "\(baseFrame + idx)A"
+                drawOpticalEdgeText(codeText, at: CGPoint(x: gateRect.minX + 2, y: stripRect.maxY - bandH * 0.34), fontSize: max(6.0, bandH * 0.21), color: config.filmStock.edgeMarkingRGB, colorSpace: colorSpace, ctx: ctx)
+            }
+        }
+
+        for hole in allSprockets {
+            let r = min(hole.width, hole.height) * 0.22
+            ctx.saveGState()
+            ctx.setFillColor(cgColor(holeColor, in: colorSpace))
+            ctx.addPath(CGPath(roundedRect: hole, cornerWidth: r, cornerHeight: r, transform: nil))
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+
+        var headerRect: CGRect? = nil
+        if hasHeader {
+            let hr = CGRect(x: outerMargin, y: availRect.maxY + round(minDim * 0.022), width: availRect.width, height: max(28, captionReserve - round(minDim * 0.022)))
+            headerRect = hr
+            drawLightTableCaption(metadata: config.metadata, photo: photos.first, in: hr, minDim: minDim, colorSpace: colorSpace, ctx: ctx)
+        }
+
+        if !config.filmStock.isMonochrome && (config.filmStock == .gold200 || config.filmFinish == .analog) {
+            BentoTextureLibrary.drawTexture(.lightLeak, in: ctx, rect: stripRect, blendMode: .screen, alpha: 0.18)
+        }
+
+        guard var out = ctx.makeImage() else { return nil }
+        if config.filmFinish != .off {
+            out = applyUnifiedFilmFinish(to: out, finish: config.filmFinish, isMonochrome: config.filmStock.isMonochrome, seedKey: photos.first?.id ?? "hf") ?? out
+        }
+
+        let layout = BentoLayoutResult(
+            canvasSize: canvasSize,
+            gridRect: stripRect,
+            headerRect: headerRect,
+            slotRects: slotRects,
+            variantCount: 3,
+            appliedVariant: variant
+        )
+        return (out, layout)
+    }
+
+    // MARK: - 4. 35mm Kontaktbogen (Dunkel Rot / Dunkel Gelb / Leuchttisch / Clean Proof)
 
     private static func renderContactSheet(
         images: [CGImage?],
@@ -642,20 +826,29 @@ enum BentoAnalogFilmRenderer {
         guard let ctx = makeTopLeftContext(size: canvasSize, colorSpace: colorSpace) else { return nil }
 
         let minDim = min(canvasSize.width, canvasSize.height)
-        let variant = ((config.layoutVariant % 2) + 2) % 2
-        let greaseRGB = variant == 0
-            ? BentoRGB(r: 0.855, g: 0.263, b: 0.188) // Labor-Wachsstift Rot #D94330
-            : BentoRGB(r: 0.902, g: 0.722, b: 0.227) // Labor-Wachsstift Gelb #E6B83A
+        let variant = ((config.layoutVariant % 4) + 4) % 4
+        let isLightTable = (variant == 2)
+        let isCleanProof = (variant == 3)
+        let greaseRGB = variant == 1
+            ? BentoRGB(r: 0.902, g: 0.722, b: 0.227) // Labor-Wachsstift Gelb #E6B83A
+            : BentoRGB(r: 0.855, g: 0.263, b: 0.188) // Labor-Wachsstift Rot #D94330
 
-        // Labor-Schwarz (#0E0E0F)
-        let sheetBg = BentoRGB(r: 0.055, g: 0.055, b: 0.059)
+        let canvasRectSheet = CGRect(origin: .zero, size: canvasSize)
+        let sheetBg = isLightTable
+            ? BentoRGB(r: 0.953, g: 0.941, b: 0.914) // Warmes Leuchttisch-Licht #F3F0E9
+            : BentoRGB(r: 0.055, g: 0.055, b: 0.059) // Labor-Schwarz (#0E0E0F)
         ctx.setFillColor(cgColor(sheetBg, in: colorSpace))
-        ctx.fill(CGRect(origin: .zero, size: canvasSize))
+        ctx.fill(canvasRectSheet)
+        if isLightTable {
+            BentoTextureLibrary.drawTexture(.cottonPaper, in: ctx, rect: canvasRectSheet, blendMode: .multiply, alpha: 0.16)
+        } else {
+            BentoTextureLibrary.drawTexture(.filmDust, in: ctx, rect: canvasRectSheet, blendMode: .screen, alpha: 0.16)
+        }
 
         let outerPad = round(minDim * 0.044)
         let innerW = canvasSize.width - 2 * outerPad
 
-        let hasHeader = config.metadata.hasVisibleHeader
+        let hasHeader = config.metadata.hasVisibleHeader || isCleanProof
         let headerH: CGFloat = hasHeader ? round(minDim * 0.092) : 0
         let headerRect: CGRect? = hasHeader ? CGRect(x: outerPad, y: outerPad, width: innerW, height: headerH) : nil
 
@@ -663,6 +856,8 @@ enum BentoAnalogFilmRenderer {
             drawContactSheetHeader(
                 metadata: config.metadata,
                 stock: config.filmStock,
+                isLightBackdrop: isLightTable,
+                defaultTitle: isCleanProof ? "PROOF · 35MM" : "CONTACT SHEET",
                 in: hr,
                 minDim: minDim,
                 colorSpace: colorSpace,
@@ -730,7 +925,7 @@ enum BentoAnalogFilmRenderer {
                 // Perforationslöcher oben & unten pro Frame (8 Löcher)
                 let topHoles = sprocketRects35mm(frameSpanX: gateRect.minX, frameWidth: gateRect.width, bandMinY: stripRect.minY, bandHeight: bandH, isTopRow: true)
                 let botHoles = sprocketRects35mm(frameSpanX: gateRect.minX, frameWidth: gateRect.width, bandMinY: stripRect.maxY - bandH, bandHeight: bandH, isTopRow: false)
-                let holeColor = BentoRGB(r: 0.105, g: 0.105, b: 0.112)
+                let holeColor = isLightTable ? sheetBg : BentoRGB(r: 0.105, g: 0.105, b: 0.112)
                 for hole in topHoles + botHoles {
                     let r = min(hole.width, hole.height) * 0.22
                     let path = CGPath(roundedRect: hole, cornerWidth: r, cornerHeight: r, transform: nil)
@@ -775,15 +970,38 @@ enum BentoAnalogFilmRenderer {
             }
         }
 
-        // Wachsstift-Kringel ums Hero (Slot 0)
+        // Wachsstift-Kringel ums Hero (Slot 0) bzw. feine Crop-Marks bei Clean Proof
         if let heroRect {
-            drawGreasePencilCircle(
-                around: heroRect,
-                color: greaseRGB,
-                seedKey: photos.first?.id ?? "hero",
-                colorSpace: colorSpace,
-                ctx: ctx
-            )
+            if isCleanProof {
+                let tick = max(6, round(heroRect.width * 0.06))
+                let mark = heroRect.insetBy(dx: -4, dy: -4)
+                ctx.saveGState()
+                ctx.setStrokeColor(cgColor(config.filmStock.edgeMarkingRGB, in: colorSpace))
+                ctx.setLineWidth(max(1.5, minDim * 0.0022))
+                ctx.beginPath()
+                ctx.move(to: CGPoint(x: mark.minX, y: mark.minY + tick))
+                ctx.addLine(to: CGPoint(x: mark.minX, y: mark.minY))
+                ctx.addLine(to: CGPoint(x: mark.minX + tick, y: mark.minY))
+                ctx.move(to: CGPoint(x: mark.maxX - tick, y: mark.minY))
+                ctx.addLine(to: CGPoint(x: mark.maxX, y: mark.minY))
+                ctx.addLine(to: CGPoint(x: mark.maxX, y: mark.minY + tick))
+                ctx.move(to: CGPoint(x: mark.minX, y: mark.maxY - tick))
+                ctx.addLine(to: CGPoint(x: mark.minX, y: mark.maxY))
+                ctx.addLine(to: CGPoint(x: mark.minX + tick, y: mark.maxY))
+                ctx.move(to: CGPoint(x: mark.maxX - tick, y: mark.maxY))
+                ctx.addLine(to: CGPoint(x: mark.maxX, y: mark.maxY))
+                ctx.addLine(to: CGPoint(x: mark.maxX, y: mark.maxY - tick))
+                ctx.strokePath()
+                ctx.restoreGState()
+            } else {
+                drawGreasePencilCircle(
+                    around: heroRect,
+                    color: greaseRGB,
+                    seedKey: photos.first?.id ?? "hero",
+                    colorSpace: colorSpace,
+                    ctx: ctx
+                )
+            }
         }
 
         guard var out = ctx.makeImage() else { return nil }
@@ -801,7 +1019,7 @@ enum BentoAnalogFilmRenderer {
             gridRect: gridAvail,
             headerRect: headerRect,
             slotRects: slotRects,
-            variantCount: 2,
+            variantCount: 4,
             appliedVariant: variant
         )
         return (out, layout)
@@ -816,6 +1034,7 @@ enum BentoAnalogFilmRenderer {
         ctx: CGContext
     ) {
         ctx.saveGState()
+        ctx.clip(to: rect)
         ctx.setFillColor(cgColor(stock.carrierBaseRGB, in: colorSpace))
         ctx.fill(rect)
 
@@ -1042,21 +1261,77 @@ enum BentoAnalogFilmRenderer {
         ctx.restoreGState()
     }
 
+    private static func dynamicFrameNumber(seed: String) -> Int {
+        var rng = SplitMix64(string: seed, salt: 42)
+        return 8 + Int(rng.nextUInt64() % 26)
+    }
+
     private static func prepareImageForFilm(
         image: CGImage,
         stock: AnalogFilmStock,
         finish: AnalogFilmFinish
     ) -> CGImage {
-        guard stock.isMonochrome || finish != .off else { return image }
         var ci = CIImage(cgImage: image)
 
-        if stock.isMonochrome {
+        switch stock {
+        case .triX400:
             if let mono = CIFilter(name: "CIColorControls", parameters: [
                 kCIInputImageKey: ci,
                 kCIInputSaturationKey: 0.0,
-                kCIInputContrastKey: 1.08
+                kCIInputContrastKey: 1.12
             ])?.outputImage {
                 ci = mono
+            }
+        case .portra400:
+            if let graded = CIFilter(name: "CIColorMatrix", parameters: [
+                kCIInputImageKey: ci,
+                "inputRVector": CIVector(x: 1.03, y: 0.01, z: 0.0, w: 0),
+                "inputGVector": CIVector(x: 0.0, y: 1.01, z: 0.0, w: 0),
+                "inputBVector": CIVector(x: 0.0, y: 0.0, z: 0.96, w: 0),
+                "inputBiasVector": CIVector(x: 0.008, y: 0.005, z: 0.0, w: 0)
+            ])?.outputImage {
+                ci = graded
+            }
+            if let ctrl = CIFilter(name: "CIColorControls", parameters: [
+                kCIInputImageKey: ci,
+                kCIInputSaturationKey: 0.96,
+                kCIInputContrastKey: 1.03
+            ])?.outputImage {
+                ci = ctrl
+            }
+        case .gold200:
+            if let graded = CIFilter(name: "CIColorMatrix", parameters: [
+                kCIInputImageKey: ci,
+                "inputRVector": CIVector(x: 1.06, y: 0.02, z: 0.0, w: 0),
+                "inputGVector": CIVector(x: 0.0, y: 1.02, z: 0.0, w: 0),
+                "inputBVector": CIVector(x: 0.0, y: 0.0, z: 0.92, w: 0),
+                "inputBiasVector": CIVector(x: 0.014, y: 0.006, z: -0.004, w: 0)
+            ])?.outputImage {
+                ci = graded
+            }
+            if let ctrl = CIFilter(name: "CIColorControls", parameters: [
+                kCIInputImageKey: ci,
+                kCIInputSaturationKey: 1.09,
+                kCIInputContrastKey: 1.06
+            ])?.outputImage {
+                ci = ctrl
+            }
+        case .cinestill800:
+            if let graded = CIFilter(name: "CIColorMatrix", parameters: [
+                kCIInputImageKey: ci,
+                "inputRVector": CIVector(x: 1.01, y: 0.0, z: 0.01, w: 0),
+                "inputGVector": CIVector(x: 0.0, y: 1.00, z: 0.02, w: 0),
+                "inputBVector": CIVector(x: 0.0, y: 0.02, z: 1.04, w: 0),
+                "inputBiasVector": CIVector(x: -0.005, y: 0.002, z: 0.012, w: 0)
+            ])?.outputImage {
+                ci = graded
+            }
+            if let ctrl = CIFilter(name: "CIColorControls", parameters: [
+                kCIInputImageKey: ci,
+                kCIInputSaturationKey: 1.02,
+                kCIInputContrastKey: 1.07
+            ])?.outputImage {
+                ci = ctrl
             }
         }
 
@@ -1393,17 +1668,23 @@ enum BentoAnalogFilmRenderer {
     private static func drawContactSheetHeader(
         metadata: BentoCollageMetadata,
         stock: AnalogFilmStock,
+        isLightBackdrop: Bool = false,
+        defaultTitle: String = "CONTACT SHEET",
         in rect: CGRect,
         minDim: CGFloat,
         colorSpace: CGColorSpace,
         ctx: CGContext
     ) {
-        let title = metadata.effectiveTitle.isEmpty ? "CONTACT SHEET" : metadata.effectiveTitle.uppercased()
+        let title = metadata.effectiveTitle.isEmpty ? defaultTitle : metadata.effectiveTitle.uppercased()
         let metaParts = [metadata.effectiveMetaLine, stock.edgeBrandText].filter { !$0.isEmpty }
         let meta = metaParts.joined(separator: "  ·  ").uppercased()
 
-        let titleColor = CGColor(colorSpace: colorSpace, components: [0.92, 0.90, 0.86, 1.0])!
-        let metaColor = CGColor(colorSpace: colorSpace, components: [stock.edgeMarkingRGB.r, stock.edgeMarkingRGB.g, stock.edgeMarkingRGB.b, 0.9])!
+        let titleColor = isLightBackdrop
+            ? CGColor(colorSpace: colorSpace, components: [0.12, 0.11, 0.10, 1.0])!
+            : CGColor(colorSpace: colorSpace, components: [0.92, 0.90, 0.86, 1.0])!
+        let metaColor = isLightBackdrop
+            ? CGColor(colorSpace: colorSpace, components: [0.42, 0.36, 0.30, 0.95])!
+            : CGColor(colorSpace: colorSpace, components: [stock.edgeMarkingRGB.r, stock.edgeMarkingRGB.g, stock.edgeMarkingRGB.b, 0.9])!
 
         let titleSize = max(13, round(minDim * 0.026))
         let titleFont = CTFontCreateWithName("Menlo-Bold" as CFString, titleSize, nil)

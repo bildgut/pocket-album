@@ -25,7 +25,7 @@ struct PhonePersonenReihe: View {
                     .accessibilityLabel(person.name)
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
         }
     }
 }

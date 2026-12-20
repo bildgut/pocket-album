@@ -18,6 +18,7 @@ struct Album: Codable, Identifiable, Hashable, Sendable {
     let shared: Bool?
     let hasSharedLink: Bool?
     let owner: AlbumOwner?
+    let isPinned: Bool
 
     /// Computed: true if the album is shared (with users or via link)
     var isShared: Bool {
@@ -25,10 +26,10 @@ struct Album: Codable, Identifiable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, albumName, description, createdAt, updatedAt, startDate, endDate, assetCount, albumThumbnailAssetId, shared, isShared, hasSharedLink, owner
+        case id, albumName, description, createdAt, updatedAt, startDate, endDate, assetCount, albumThumbnailAssetId, shared, isShared, hasSharedLink, owner, isPinned
     }
 
-    init(id: String, albumName: String, description: String?, createdAt: String, updatedAt: String, startDate: String?, endDate: String?, assetCount: Int, albumThumbnailAssetId: String?, shared: Bool?, hasSharedLink: Bool?, owner: AlbumOwner?) {
+    init(id: String, albumName: String, description: String?, createdAt: String, updatedAt: String, startDate: String?, endDate: String?, assetCount: Int, albumThumbnailAssetId: String?, shared: Bool?, hasSharedLink: Bool?, owner: AlbumOwner?, isPinned: Bool = false) {
         self.id = id
         self.albumName = albumName
         self.description = description
@@ -41,6 +42,25 @@ struct Album: Codable, Identifiable, Hashable, Sendable {
         self.shared = shared
         self.hasSharedLink = hasSharedLink
         self.owner = owner
+        self.isPinned = isPinned
+    }
+
+    func withPinned(_ pinned: Bool) -> Album {
+        Album(
+            id: id,
+            albumName: albumName,
+            description: description,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            startDate: startDate,
+            endDate: endDate,
+            assetCount: assetCount,
+            albumThumbnailAssetId: albumThumbnailAssetId,
+            shared: shared,
+            hasSharedLink: hasSharedLink,
+            owner: owner,
+            isPinned: pinned
+        )
     }
 
     init(from decoder: Decoder) throws {
@@ -61,6 +81,7 @@ struct Album: Codable, Identifiable, Hashable, Sendable {
         
         hasSharedLink = try container.decodeIfPresent(Bool.self, forKey: .hasSharedLink)
         owner = try container.decodeIfPresent(AlbumOwner.self, forKey: .owner)
+        isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -77,6 +98,7 @@ struct Album: Codable, Identifiable, Hashable, Sendable {
         try container.encodeIfPresent(shared, forKey: .shared)
         try container.encodeIfPresent(hasSharedLink, forKey: .hasSharedLink)
         try container.encodeIfPresent(owner, forKey: .owner)
+        try container.encode(isPinned, forKey: .isPinned)
     }
 
     func hash(into hasher: inout Hasher) {

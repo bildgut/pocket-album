@@ -13,7 +13,7 @@ public enum FilmFrameStyle: String, Codable, Hashable, Sendable, CaseIterable {
         switch self {
         case .none: return "Kein Rahmen"
         case .sprocket35mm: return "35mm Filmstreifen"
-        case .polaroid: return "Polaroid Sofortbild"
+        case .polaroid: return "Sofortbild"
         case .mediumFormat6x6: return "Mittelformat 6×6"
         }
     }

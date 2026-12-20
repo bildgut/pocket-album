@@ -255,10 +255,12 @@ struct PhoneSwipeView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(Marke.koralle)
             }
-            Button(PhoneSwipeTexts.nochmalDurchsehen) {
-                Task { await modell.nochmalsDurchsehen(apiClient: apiClient) }
+            if modell.gesamtImZeitraum > 0 || !modell.verlauf.isEmpty {
+                Button(PhoneSwipeTexts.nochmalDurchsehen) {
+                    Task { await modell.nochmalsDurchsehen(apiClient: apiClient) }
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
         }
     }
 

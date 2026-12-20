@@ -114,23 +114,20 @@ targets:
     platform: iOS
     deploymentTarget: "26.0"
     sources:
-      # PhotoKit bleibt draussen: Die ausgeschlossenen Dateien gehören zum
-      # Apple-Fotos-Abgleich des Mac-Clients (Import, Löschen, Favoriten), den
-      # die iOS-App nicht hat. Ohne sie linkt das Binary Photos.framework nicht
-      # und braucht keinen NSPhotoLibraryUsageDescription-Text — ein
-      # „wird nicht benutzt"-Text dort ist ein Ablehnungsgrund im App Store.
-      # Neue Dateien mit `import Photos` in Sources/Shared hier ergänzen.
+      # Nur-lesender PhotoKit-Import für Pocket Album: `AppleResourcePicker` und
+      # `ApplePhotoResourceHasher` werden mitkompiliert; der Mac-seitige
+      # Dauer-Abgleich, das Löschen in der Mediathek und private APIs
+      # (`ApplePhotoLibraryScope`) bleiben ausgeschlossen.
+      # Neue Dateien mit `import Photos` in Sources/Shared hier prüfen.
       - path: Sources/Shared
         excludes:
           - Services/AlbumSyncManager.swift
           - Services/ApplePhotoDeletionService.swift
           - Services/ApplePhotoDeletionVerifier+Mediathek.swift
           - Services/ApplePhotoLibraryScope.swift
-          - Services/ApplePhotoResourceHasher.swift
           - Services/ApplePhotosLibraryWatcher.swift
           - Services/ApplePhotosSyncManager.swift
           - Services/ApplePhotosSyncManager+SyncExecution.swift
-          - Services/AppleResourcePicker.swift
           - Services/FavoritesSyncManager.swift
           - Services/UploadManager.swift
           - Services/UploadManager+ChecksumAndHashing.swift
@@ -151,6 +148,20 @@ targets:
       - path: Sources/ImmichFileProvider/FileProviderSharedConfig.swift
       - path: Sources/ImmichPhone/Resources/Localizable.xcstrings
         buildPhase: resources
+      - path: Sources/ImmichPhone/Resources/Assets.xcassets
+        buildPhase: resources
+      - path: Resources/CollageTextures/collage_tex_cotton_paper.jpg
+        buildPhase: resources
+        type: file
+      - path: Resources/CollageTextures/collage_tex_warm_linen.jpg
+        buildPhase: resources
+        type: file
+      - path: Resources/CollageTextures/collage_tex_film_dust.jpg
+        buildPhase: resources
+        type: file
+      - path: Resources/CollageTextures/collage_tex_light_leak.jpg
+        buildPhase: resources
+        type: file
       # Privacy Manifest (App-Store-Pflicht): kein Tracking, keine erhobenen
       # Daten (die App spricht nur mit dem Server des Nutzers), dazu die
       # Gründe für UserDefaults, Datei-Zeitstempel und freien Speicherplatz.
@@ -202,6 +213,7 @@ targets:
           # bis der Schlüssel entfernt war (Commit bd97848). Nicht „aufräumen".
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "This app connects to your Immich server on your local network or via VPN."
+        NSPhotoLibraryUsageDescription: "Pocket Album reads your selected photos and videos to detect new items and upload originals to your Immich server."
         ImmichFileProviderDocumentGroup: group.com.ralksta.pocketalbum
         # **Ohne diesen Eintrag verbindet iOS nie eine Zweitbildschirm-Szene.**
         # Der App-Delegierte allein genügt nicht: `configurationForConnecting`
@@ -248,7 +260,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum
         BUNDLE_ID_PREFIX: com.example
         MARKETING_VERSION: "0.11.0"
-        CURRENT_PROJECT_VERSION: "33"
+        CURRENT_PROJECT_VERSION: "37"
         # NO: Mit YES überschreibt Xcode CFBundleName aus der Info.plist mit
         # PRODUCT_NAME („ImmichPhone"). Alle Schlüssel stehen oben unter `info:`.
         GENERATE_INFOPLIST_FILE: NO
@@ -324,7 +336,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum.fileprovider
         BUNDLE_ID_PREFIX: com.example
         MARKETING_VERSION: "0.11.0"
-        CURRENT_PROJECT_VERSION: "33"
+        CURRENT_PROJECT_VERSION: "37"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/PocketAlbumFileProvider/Info.plist
         CODE_SIGN_ENTITLEMENTS: Sources/PocketAlbumFileProvider/PocketAlbumFileProvider.entitlements
@@ -355,6 +367,18 @@ targets:
         buildPhase: resources
       - path: Sources/PocketAlbumMessages/PrivacyInfo.xcprivacy
         buildPhase: resources
+      - path: Resources/CollageTextures/collage_tex_cotton_paper.jpg
+        buildPhase: resources
+        type: file
+      - path: Resources/CollageTextures/collage_tex_warm_linen.jpg
+        buildPhase: resources
+        type: file
+      - path: Resources/CollageTextures/collage_tex_film_dust.jpg
+        buildPhase: resources
+        type: file
+      - path: Resources/CollageTextures/collage_tex_light_leak.jpg
+        buildPhase: resources
+        type: file
     dependencies:
       - sdk: Messages.framework
     info:
@@ -387,7 +411,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum.messages
         BUNDLE_ID_PREFIX: com.example
         MARKETING_VERSION: "0.11.0"
-        CURRENT_PROJECT_VERSION: "33"
+        CURRENT_PROJECT_VERSION: "37"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/PocketAlbumMessages/Info.plist
         CODE_SIGN_ENTITLEMENTS: Sources/PocketAlbumMessages/PocketAlbumMessages.entitlements

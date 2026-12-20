@@ -10,6 +10,7 @@ struct BentoRenderContext: Sendable {
     var photos: [BentoPhotoInput] = []
     var saliencyById: [String: CGPoint] = [:]
     var adaptivePalette: BentoAdaptivePalette? = nil
+    var adaptiveDarkPalette: BentoAdaptivePalette? = nil
     var dominantColors: [BentoRGB] = []
     var heroForegroundMask: CGImage? = nil
     var mapSnapshot: CGImage? = nil
@@ -143,7 +144,7 @@ enum BentoCollageRenderer {
         case .colorSwatch:
             return renderColorSwatch(images: images, config: config, maxDimension: maxDimension, context: renderContext)
 
-        case .analog35mm, .analog120, .contactSheet:
+        case .analog35mm, .analog120, .halfFrame, .contactSheet:
             return BentoAnalogFilmRenderer.render(
                 style: config.style,
                 images: images,
@@ -159,6 +160,12 @@ enum BentoCollageRenderer {
         case .cinemaStrip:
             return renderCinemaStrip(images: images, config: config, maxDimension: maxDimension, context: renderContext)
 
+        case .lookbook:
+            return renderLookbook(images: images, config: config, maxDimension: maxDimension, context: renderContext)
+
+        case .overlayCard:
+            return renderOverlayCard(images: images, config: config, maxDimension: maxDimension, context: renderContext)
+
         case .scrapbook:
             return renderScrapbook(images: images, config: config, maxDimension: maxDimension, context: renderContext)
 
@@ -172,6 +179,7 @@ enum BentoCollageRenderer {
                     slideMaxHeight: slideH,
                     saliencyById: renderContext.saliencyById,
                     adaptivePalette: renderContext.adaptivePalette,
+                    adaptiveDarkPalette: renderContext.adaptiveDarkPalette,
                     mapSnapshot: renderContext.mapSnapshot,
                     cropRectProvider: { src, dst, focus, crop in
                         aspectFillCropRect(imageSize: src, targetSize: dst, focusPoint: focus, crop: crop)
@@ -184,6 +192,7 @@ enum BentoCollageRenderer {
                 slideMaxHeight: slideH,
                 saliencyById: renderContext.saliencyById,
                 adaptivePalette: renderContext.adaptivePalette,
+                adaptiveDarkPalette: renderContext.adaptiveDarkPalette,
                 mapSnapshot: renderContext.mapSnapshot,
                 cropRectProvider: { src, dst, focus, crop in
                     aspectFillCropRect(imageSize: src, targetSize: dst, focusPoint: focus, crop: crop)
@@ -225,13 +234,15 @@ enum BentoCollageRenderer {
         guard let ctx = makeTopLeftContext(size: layout.canvasSize, colorSpace: colorSpace) else { return nil }
 
         let theme = config.theme
-        let palette = theme.resolvedPalette(adaptive: renderContext.adaptivePalette)
+        let palette = theme.resolvedPalette(adaptive: renderContext.adaptivePalette, adaptiveDark: renderContext.adaptiveDarkPalette)
         let minDim = min(layout.canvasSize.width, layout.canvasSize.height)
         let cornerRadius = max(2, round(minDim * theme.tileCornerRadiusRatio))
 
         // 1. Hintergrund
+        let canvasRect = CGRect(origin: .zero, size: layout.canvasSize)
         ctx.setFillColor(cgColor(palette.background, in: colorSpace))
-        ctx.fill(CGRect(origin: .zero, size: layout.canvasSize))
+        ctx.fill(canvasRect)
+        BentoTextureLibrary.drawThemeBackdropTexture(for: theme, in: ctx, rect: canvasRect)
 
         // 2. Foto-Kacheln
         for (idx, slotRect) in layout.slotRects.enumerated() {
@@ -321,7 +332,7 @@ enum BentoCollageRenderer {
             metaRGB = BentoRGB(r: 0.80, g: 0.79, b: 0.77)
             accentRGB = BentoRGB(r: 0.95, g: 0.95, b: 0.95)
         } else {
-            let p = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette)
+            let p = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette, adaptiveDark: renderContext.adaptiveDarkPalette)
             bgRGB = p.background
             titleRGB = p.title
             metaRGB = p.meta
@@ -329,18 +340,22 @@ enum BentoCollageRenderer {
         }
 
         // 1. Hintergrund (oder Ambient-Blur des eigenen Fotos)
+        let canvasRect = CGRect(origin: .zero, size: canvasSize)
         ctx.setFillColor(cgColor(bgRGB, in: colorSpace))
-        ctx.fill(CGRect(origin: .zero, size: canvasSize))
+        ctx.fill(canvasRect)
 
         if isAmbientBlur, let image, let blurred = makeAmbientBackdrop(image: image, targetSize: canvasSize) {
             ctx.saveGState()
             ctx.translateBy(x: 0, y: canvasSize.height)
             ctx.scaleBy(x: 1.0, y: -1.0)
-            ctx.draw(blurred, in: CGRect(origin: .zero, size: canvasSize))
+            ctx.draw(blurred, in: canvasRect)
             ctx.restoreGState()
             // Ruhige Abdunklung für satten Galerie-Kontrast
             ctx.setFillColor(CGColor(colorSpace: colorSpace, components: [0.04, 0.04, 0.05, 0.42])!)
-            ctx.fill(CGRect(origin: .zero, size: canvasSize))
+            ctx.fill(canvasRect)
+            BentoTextureLibrary.drawTexture(.filmDust, in: ctx, rect: canvasRect, blendMode: .screen, alpha: 0.12)
+        } else {
+            BentoTextureLibrary.drawThemeBackdropTexture(for: config.theme, in: ctx, rect: canvasRect)
         }
 
         let pad = round(minDim * 0.082 * config.spacing.paddingMultiplier)
@@ -456,7 +471,7 @@ enum BentoCollageRenderer {
         return (out, layout)
     }
 
-    // MARK: - Stil 3: Editorial Magazin-Cover (inkl. Depth-Typography hinter Motiv)
+    // MARK: - Stil 3: Editorial Magazin-Cover (Classic Serif / Swiss Modern / Split / Poster)
 
     private static func renderEditorialCover(
         images: [CGImage?],
@@ -468,8 +483,7 @@ enum BentoCollageRenderer {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = makeTopLeftContext(size: canvasSize, colorSpace: colorSpace) else { return nil }
 
-        let variant = ((config.layoutVariant % 2) + 2) % 2
-        let isTopHeadline = (variant == 0)
+        let variant = ((config.layoutVariant % 4) + 4) % 4
         let minDim = min(canvasSize.width, canvasSize.height)
         let fullRect = CGRect(origin: .zero, size: canvasSize)
 
@@ -477,97 +491,179 @@ enum BentoCollageRenderer {
         let image = images.first ?? nil
         let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
         let saliency = photo.flatMap { renderContext.saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
-
-        // 1. Vollflächiges Foto
-        drawClippedImage(image: image, in: fullRect, cornerRadius: 0, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
-
-        // 2. Schutz-Vignette oben & unten für Typo-Lesbarkeit
-        if let topGrad = CGGradient(
-            colorsSpace: colorSpace,
-            colors: [
-                CGColor(colorSpace: colorSpace, components: [0, 0, 0, isTopHeadline ? 0.52 : 0.25])!,
-                CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0])!
-            ] as CFArray,
-            locations: [0.0, 1.0]
-        ) {
-            ctx.saveGState()
-            ctx.drawLinearGradient(topGrad, start: .zero, end: CGPoint(x: 0, y: canvasSize.height * 0.36), options: [])
-            ctx.restoreGState()
-        }
-        if let botGrad = CGGradient(
-            colorsSpace: colorSpace,
-            colors: [
-                CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0])!,
-                CGColor(colorSpace: colorSpace, components: [0, 0, 0, isTopHeadline ? 0.35 : 0.62])!
-            ] as CFArray,
-            locations: [0.0, 1.0]
-        ) {
-            ctx.saveGState()
-            ctx.drawLinearGradient(botGrad, start: CGPoint(x: 0, y: canvasSize.height * 0.62), end: CGPoint(x: 0, y: canvasSize.height), options: [])
-            ctx.restoreGState()
-        }
-
-        // 3. Magazin-Typografie
+        let palette = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette, adaptiveDark: renderContext.adaptiveDarkPalette)
         let pad = round(minDim * 0.064)
-        let palette = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette)
         let titleText = (config.metadata.effectiveTitle.isEmpty ? "JOURNAL" : config.metadata.effectiveTitle).uppercased()
         let metaLine = config.metadata.effectiveMetaLine.uppercased()
         let subtitle = config.metadata.effectiveSubtitle
 
-        let headlineFont = fittedFont(
-            name: "Georgia-Bold",
-            text: titleText,
-            preferredSize: round(minDim * 0.135),
-            minSize: 28,
-            maxWidth: canvasSize.width - 2 * pad
-        )
-        let white = CGColor(colorSpace: colorSpace, components: [0.985, 0.976, 0.955, 0.96])!
-        let accentCG = cgColor(palette.accent, in: colorSpace)
+        let slotRect: CGRect
 
-        let headlineY = isTopHeadline
-            ? pad + round(minDim * 0.03) + CTFontGetAscent(headlineFont)
-            : canvasSize.height - pad - round(minDim * 0.08)
+        switch variant {
+        case 2: // Split Editorial (oben Foto ~72%, unten fester Typo-Block im Kinfolk-Look)
+            ctx.setFillColor(cgColor(palette.background, in: colorSpace))
+            ctx.fill(fullRect)
+            BentoTextureLibrary.drawThemeBackdropTexture(for: config.theme, in: ctx, rect: fullRect)
 
-        // Headline zeichnen (bei Depth-Typography wird sie gleich vom Vordergrund partiell überlagert!)
-        let headline = makeLine(text: titleText, font: headlineFont, color: white)
-        let hBounds = CTLineGetBoundsWithOptions(headline, .useOpticalBounds)
-        let hx = (canvasSize.width - hBounds.width) / 2.0
-        drawTextLine(headline, at: CGPoint(x: max(pad, hx), y: headlineY), in: ctx)
+            let splitPad = round(minDim * 0.044 * config.spacing.paddingMultiplier)
+            let typoH = round(canvasSize.height * 0.25)
+            let photoArea = CGRect(
+                x: splitPad,
+                y: splitPad,
+                width: canvasSize.width - 2 * splitPad,
+                height: max(60, canvasSize.height - 2 * splitPad - typoH)
+            )
+            slotRect = photoArea
+            let cornerR = max(2, round(minDim * config.theme.tileCornerRadiusRatio))
+            drawClippedImage(image: image, in: photoArea, cornerRadius: cornerR, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
 
-        // 4. Depth-Typography: Vordergrund-Motiv mithilfe der Vision-Instanzmaske über die Headline blenden!
-        if config.metadata.showDepthTitle,
-           let image,
-           let mask = renderContext.heroForegroundMask {
-            drawForegroundCutout(image: image, mask: mask, in: fullRect, saliency: saliency, crop: crop, ctx: ctx)
-        }
+            let textTop = photoArea.maxY + round(minDim * 0.032)
+            // Akzent-Regel über Typo-Block
+            ctx.setFillColor(cgColor(palette.accent, in: colorSpace))
+            ctx.fill(CGRect(x: splitPad, y: photoArea.maxY + round(minDim * 0.016), width: round(minDim * 0.09), height: max(2, round(minDim * 0.004))))
 
-        // 5. Issue-Leiste & Untertitel bleiben immer sauber im Vordergrund lesbar
-        let issueFont = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, max(10, round(minDim * 0.018)), nil)
-        if !metaLine.isEmpty {
-            let issueLine = makeLine(text: "NO. 26  ·  \(metaLine)", font: issueFont, color: accentCG)
-            let iw = CGFloat(CTLineGetTypographicBounds(issueLine, nil, nil, nil))
-            drawTextLine(issueLine, at: CGPoint(x: max(pad, (canvasSize.width - iw) / 2.0), y: pad * 0.72 + CTFontGetAscent(issueFont)), in: ctx)
-        }
-        if !subtitle.isEmpty {
-            let subFont = CTFontCreateWithName("Georgia-Italic" as CFString, max(12, round(minDim * 0.028)), nil)
-            let subLine = makeLine(text: subtitle, font: subFont, color: white)
-            let sw = CGFloat(CTLineGetTypographicBounds(subLine, nil, nil, nil))
-            drawTextLine(subLine, at: CGPoint(x: max(pad, (canvasSize.width - sw) / 2.0), y: canvasSize.height - pad * 0.65), in: ctx)
+            let hFont = fittedFont(name: config.theme.titleFontName, text: config.metadata.effectiveTitle.isEmpty ? "Journal" : config.metadata.effectiveTitle, preferredSize: round(minDim * 0.064), minSize: 18, maxWidth: photoArea.width)
+            let hLine = makeLine(text: config.metadata.effectiveTitle.isEmpty ? "Journal" : config.metadata.effectiveTitle, font: hFont, color: cgColor(palette.title, in: colorSpace))
+            let baseline1 = textTop + round(minDim * 0.018) + CTFontGetAscent(hFont)
+            drawTextLine(hLine, at: CGPoint(x: splitPad, y: baseline1), in: ctx)
+
+            let bottomParts = [subtitle, metaLine].filter { !$0.isEmpty }.joined(separator: "  ·  ")
+            if !bottomParts.isEmpty {
+                let mFont = fittedFont(name: config.theme.metaFontName, text: bottomParts, preferredSize: round(minDim * 0.022), minSize: 10, maxWidth: photoArea.width)
+                drawTextLine(makeLine(text: bottomParts, font: mFont, color: cgColor(palette.meta, in: colorSpace)), at: CGPoint(x: splitPad, y: canvasSize.height - splitPad), in: ctx)
+            }
+
+        case 3: // Poster Rahmen (Passepartout-Rand + vertikale Seiten-Signatur + Bold Title unten)
+            let frameBg = config.theme.isDark ? palette.background : BentoRGB(r: 0.972, g: 0.964, b: 0.946)
+            ctx.setFillColor(cgColor(frameBg, in: colorSpace))
+            ctx.fill(fullRect)
+            BentoTextureLibrary.drawThemeBackdropTexture(for: config.theme, in: ctx, rect: fullRect)
+
+            let borderInset = round(minDim * 0.056)
+            let sideBand = round(minDim * 0.068)
+            let posterRect = CGRect(
+                x: sideBand,
+                y: borderInset,
+                width: max(60, canvasSize.width - sideBand - borderInset),
+                height: max(60, canvasSize.height - borderInset * 2.15)
+            )
+            slotRect = posterRect
+            drawClippedImage(image: image, in: posterRect, cornerRadius: 2, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
+
+            // Vertikaler Ort-/Datum-Streifen links außerhalb des Bildes
+            let vertText = metaLine.isEmpty ? "POCKET EDITION" : metaLine
+            let vertFont = CTFontCreateWithName("Menlo-Regular" as CFString, max(9, round(minDim * 0.015)), nil)
+            let vertLine = makeLine(text: vertText, font: vertFont, color: cgColor(palette.meta, in: colorSpace))
+            ctx.saveGState()
+            ctx.translateBy(x: sideBand * 0.62, y: posterRect.maxY)
+            ctx.rotate(by: -.pi / 2)
+            ctx.scaleBy(x: 1.0, y: -1.0)
+            ctx.textPosition = .zero
+            CTLineDraw(vertLine, ctx)
+            ctx.restoreGState()
+
+            // Große Titelzeile unten unter dem Foto
+            let posterTitle = config.metadata.effectiveTitle.isEmpty ? "ARCHIVE EDITION" : titleText
+            let pFont = fittedFont(name: "HelveticaNeue-Bold", text: posterTitle, preferredSize: round(minDim * 0.052), minSize: 16, maxWidth: posterRect.width)
+            drawTextLine(makeLine(text: posterTitle, font: pFont, color: cgColor(palette.title, in: colorSpace)), at: CGPoint(x: posterRect.minX, y: posterRect.maxY + round(minDim * 0.024) + CTFontGetAscent(pFont)), in: ctx)
+
+        default: // 0: Classic Serif (zentriert), 1: Swiss Modern (linksbündig + Akzentbalken + Ausgabe rechts)
+            let isSwiss = (variant == 1)
+            slotRect = fullRect
+
+            drawClippedImage(image: image, in: fullRect, cornerRadius: 0, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
+
+            if let topGrad = CGGradient(
+                colorsSpace: colorSpace,
+                colors: [
+                    CGColor(colorSpace: colorSpace, components: [0, 0, 0, isSwiss ? 0.56 : 0.52])!,
+                    CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0])!
+                ] as CFArray,
+                locations: [0.0, 1.0]
+            ) {
+                ctx.saveGState()
+                ctx.drawLinearGradient(topGrad, start: .zero, end: CGPoint(x: 0, y: canvasSize.height * 0.40), options: [])
+                ctx.restoreGState()
+            }
+            if let botGrad = CGGradient(
+                colorsSpace: colorSpace,
+                colors: [
+                    CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0])!,
+                    CGColor(colorSpace: colorSpace, components: [0, 0, 0, isSwiss ? 0.52 : 0.36])!
+                ] as CFArray,
+                locations: [0.0, 1.0]
+            ) {
+                ctx.saveGState()
+                ctx.drawLinearGradient(botGrad, start: CGPoint(x: 0, y: canvasSize.height * 0.62), end: CGPoint(x: 0, y: canvasSize.height), options: [])
+                ctx.restoreGState()
+            }
+
+            let white = CGColor(colorSpace: colorSpace, components: [0.985, 0.976, 0.955, 0.96])!
+            let accentCG = cgColor(palette.accent, in: colorSpace)
+
+            let headlineFont = fittedFont(
+                name: isSwiss ? "HelveticaNeue-Bold" : "Georgia-Bold",
+                text: titleText,
+                preferredSize: round(minDim * (isSwiss ? 0.118 : 0.135)),
+                minSize: 26,
+                maxWidth: canvasSize.width - 2 * pad - (isSwiss ? round(minDim * 0.14) : 0)
+            )
+            let headlineY = pad + round(minDim * 0.036) + CTFontGetAscent(headlineFont)
+            let headline = makeLine(text: titleText, font: headlineFont, color: white)
+            let hBounds = CTLineGetBoundsWithOptions(headline, .useOpticalBounds)
+
+            if isSwiss {
+                ctx.setFillColor(accentCG)
+                ctx.fill(CGRect(x: pad, y: pad * 0.68, width: round(minDim * 0.10), height: max(3, round(minDim * 0.006))))
+                drawTextLine(headline, at: CGPoint(x: pad, y: headlineY), in: ctx)
+
+                let issueFont = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, max(12, round(minDim * 0.022)), nil)
+                let issueTag = makeLine(text: "026", font: issueFont, color: accentCG)
+                let iw = CGFloat(CTLineGetTypographicBounds(issueTag, nil, nil, nil))
+                drawTextLine(issueTag, at: CGPoint(x: canvasSize.width - pad - iw, y: pad * 0.72 + CTFontGetAscent(issueFont)), in: ctx)
+            } else {
+                let hx = (canvasSize.width - hBounds.width) / 2.0
+                drawTextLine(headline, at: CGPoint(x: max(pad, hx), y: headlineY), in: ctx)
+            }
+
+            // Depth-Typography: Vordergrund-Motiv mithilfe der Vision-Instanzmaske über die Headline blenden!
+            if config.metadata.showDepthTitle,
+               let image,
+               let mask = renderContext.heroForegroundMask {
+                drawForegroundCutout(image: image, mask: mask, in: fullRect, saliency: saliency, crop: crop, ctx: ctx)
+            }
+
+            let issueFont = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, max(10, round(minDim * 0.018)), nil)
+            if !metaLine.isEmpty {
+                let text = isSwiss ? metaLine : "NO. 26  ·  \(metaLine)"
+                let line = makeLine(text: text, font: issueFont, color: isSwiss ? white : accentCG)
+                let iw = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                let x = isSwiss ? pad : max(pad, (canvasSize.width - iw) / 2.0)
+                let y = isSwiss ? (canvasSize.height - pad * 1.15) : (pad * 0.72 + CTFontGetAscent(issueFont))
+                drawTextLine(line, at: CGPoint(x: x, y: y), in: ctx)
+            }
+            if !subtitle.isEmpty {
+                let subFont = CTFontCreateWithName(isSwiss ? "HelveticaNeue-Medium" as CFString : "Georgia-Italic" as CFString, max(12, round(minDim * 0.028)), nil)
+                let subLine = makeLine(text: subtitle, font: subFont, color: white)
+                let sw = CGFloat(CTLineGetTypographicBounds(subLine, nil, nil, nil))
+                let x = isSwiss ? pad : max(pad, (canvasSize.width - sw) / 2.0)
+                drawTextLine(subLine, at: CGPoint(x: x, y: canvasSize.height - pad * 0.62), in: ctx)
+            }
         }
 
         guard let out = ctx.makeImage() else { return nil }
         let layout = BentoLayoutResult(
             canvasSize: canvasSize,
-            gridRect: fullRect,
+            gridRect: slotRect,
             headerRect: nil,
-            slotRects: [fullRect],
-            variantCount: 2,
+            slotRects: [slotRect],
+            variantCount: 4,
             appliedVariant: variant
         )
         return (out, layout)
     }
 
-    // MARK: - Stil 4: Color Swatch / Pantone-Farbpalette
+    // MARK: - Stil 4: Color Swatch / Pantone-Farbpalette (Streifen / Dots / Pantone-Karte / Seitenleiste)
 
     private static func renderColorSwatch(
         images: [CGImage?],
@@ -579,32 +675,23 @@ enum BentoCollageRenderer {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = makeTopLeftContext(size: canvasSize, colorSpace: colorSpace) else { return nil }
 
-        let variant = ((config.layoutVariant % 2) + 2) % 2
+        let variant = ((config.layoutVariant % 4) + 4) % 4
         let minDim = min(canvasSize.width, canvasSize.height)
-        let palette = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette)
+        let palette = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette, adaptiveDark: renderContext.adaptiveDarkPalette)
 
+        let canvasRect = CGRect(origin: .zero, size: canvasSize)
         ctx.setFillColor(cgColor(palette.background, in: colorSpace))
-        ctx.fill(CGRect(origin: .zero, size: canvasSize))
+        ctx.fill(canvasRect)
+        BentoTextureLibrary.drawThemeBackdropTexture(for: config.theme, in: ctx, rect: canvasRect)
 
         let pad = round(minDim * 0.058 * config.spacing.paddingMultiplier)
         let innerW = canvasSize.width - 2 * pad
-        let swatchSectionH = round(canvasSize.height * 0.22)
-        let photoRect = CGRect(
-            x: pad,
-            y: pad,
-            width: innerW,
-            height: max(60, canvasSize.height - 2 * pad - swatchSectionH)
-        )
-
         let photo = renderContext.photos.first
         let image = images.first ?? nil
         let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
         let saliency = photo.flatMap { renderContext.saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
         let cornerR = max(3, round(minDim * config.theme.tileCornerRadiusRatio))
 
-        drawClippedImage(image: image, in: photoRect, cornerRadius: cornerR, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
-
-        // Dominante Farben bestimmen (gecached aus Context oder direkt on-demand)
         let swatches: [BentoRGB]
         if !renderContext.dominantColors.isEmpty {
             swatches = Array(renderContext.dominantColors.prefix(5))
@@ -614,51 +701,154 @@ enum BentoCollageRenderer {
             swatches = [palette.title, palette.accent, palette.meta, palette.background]
         }
 
-        let stripY = photoRect.maxY + round(minDim * 0.028)
-        let chipGap = round(minDim * 0.016)
-        let chipCount = max(1, swatches.count)
-        let chipW = (innerW - CGFloat(chipCount - 1) * chipGap) / CGFloat(chipCount)
-        let chipH = round(swatchSectionH * (variant == 0 ? 0.50 : 0.42))
         let hexFont = CTFontCreateWithName("Menlo-Regular" as CFString, max(8.5, round(minDim * 0.013)), nil)
         let metaColor = cgColor(palette.meta, in: colorSpace)
+        let photoRect: CGRect
 
-        for (idx, color) in swatches.enumerated() {
-            let cx = pad + CGFloat(idx) * (chipW + chipGap)
-            let chipRect = CGRect(x: cx, y: stripY, width: chipW, height: chipH)
+        switch variant {
+        case 2: // Pantone-Karte (weißes Gallery-Card-Konzept mit starkem Hauptfarbfeld + 4 Begleitchips)
+            let cardMargin = round(minDim * 0.06)
+            let cardRect = CGRect(x: cardMargin, y: cardMargin, width: canvasSize.width - 2 * cardMargin, height: canvasSize.height - 2 * cardMargin)
+            let cardR = max(6, cornerR * 1.4)
 
-            if variant == 1 {
-                // Runde Pantone-Dots
-                let d = min(chipW, chipH)
-                let circleRect = CGRect(x: chipRect.midX - d / 2, y: chipRect.minY, width: d, height: d)
-                ctx.setFillColor(cgColor(color, in: colorSpace))
-                ctx.fillEllipse(in: circleRect)
-            } else {
-                let chipPath = CGPath(roundedRect: chipRect, cornerWidth: max(3, cornerR * 0.6), cornerHeight: max(3, cornerR * 0.6), transform: nil)
-                ctx.saveGState()
-                ctx.setFillColor(cgColor(color, in: colorSpace))
-                ctx.addPath(chipPath)
-                ctx.fillPath()
-                ctx.restoreGState()
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: round(minDim * 0.012)), blur: round(minDim * 0.028), color: CGColor(colorSpace: colorSpace, components: [0, 0, 0, config.theme.isDark ? 0.45 : 0.14])!)
+            ctx.setFillColor(CGColor(colorSpace: colorSpace, components: [0.992, 0.990, 0.985, 1.0])!)
+            ctx.addPath(CGPath(roundedRect: cardRect, cornerWidth: cardR, cornerHeight: cardR, transform: nil))
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            let innerPad = round(cardRect.width * 0.055)
+            let pRect = CGRect(x: cardRect.minX + innerPad, y: cardRect.minY + innerPad, width: cardRect.width - 2 * innerPad, height: cardRect.height * 0.62)
+            photoRect = pRect
+            drawClippedImage(image: image, in: pRect, cornerRadius: max(2, cornerR * 0.6), saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
+
+            let barY = pRect.maxY + round(innerPad * 0.75)
+            let primarySwatch = swatches.last ?? palette.accent
+            let accentBand = CGRect(x: pRect.minX, y: barY, width: pRect.width * 0.46, height: cardRect.maxY - innerPad - barY)
+            ctx.setFillColor(cgColor(primarySwatch, in: colorSpace))
+            ctx.addPath(CGPath(roundedRect: accentBand, cornerWidth: 4, cornerHeight: 4, transform: nil))
+            ctx.fillPath()
+
+            let inkDark = CGColor(colorSpace: colorSpace, components: [0.10, 0.10, 0.11, 1.0])!
+            let inkSub = CGColor(colorSpace: colorSpace, components: [0.42, 0.42, 0.45, 1.0])!
+            let codeFont = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, max(13, round(minDim * 0.028)), nil)
+            let hex = BentoVisualAnalyzer.hexString(for: primarySwatch)
+            let rightX = accentBand.maxX + innerPad * 0.75
+            drawTextLine(makeLine(text: "SWATCH  \(hex)", font: codeFont, color: inkDark), at: CGPoint(x: rightX, y: barY + CTFontGetAscent(codeFont)), in: ctx)
+
+            let labelText = config.metadata.effectiveTitle.isEmpty ? config.metadata.effectiveMetaLine : config.metadata.effectiveTitle
+            if !labelText.isEmpty {
+                let lFont = CTFontCreateWithName("HelveticaNeue" as CFString, max(10, round(minDim * 0.017)), nil)
+                drawTextLine(makeLine(text: labelText, font: lFont, color: inkSub), at: CGPoint(x: rightX, y: barY + round(minDim * 0.056)), in: ctx)
             }
 
-            let hex = BentoVisualAnalyzer.hexString(for: color)
-            let line = makeLine(text: hex, font: hexFont, color: metaColor)
-            drawTextLine(line, at: CGPoint(x: cx, y: stripY + chipH + round(minDim * 0.022)), in: ctx)
-        }
+            let dotSize = max(14, round(minDim * 0.036))
+            let dotGap = max(6, round(dotSize * 0.35))
+            for (idx, c) in swatches.prefix(5).enumerated() {
+                let dx = rightX + CGFloat(idx) * (dotSize + dotGap)
+                if dx + dotSize <= pRect.maxX {
+                    ctx.setFillColor(cgColor(c, in: colorSpace))
+                    ctx.fillEllipse(in: CGRect(x: dx, y: accentBand.maxY - dotSize, width: dotSize, height: dotSize))
+                }
+            }
 
-        // Titel / Ort unter der Farbkarte
-        let footerY = stripY + chipH + round(minDim * 0.062)
-        let title = config.metadata.effectiveTitle
-        let meta = config.metadata.effectiveMetaLine
-        if !title.isEmpty {
-            let titleFont = CTFontCreateWithName(config.theme.titleFontName as CFString, max(13, round(minDim * 0.026)), nil)
-            drawTextLine(makeLine(text: title, font: titleFont, color: cgColor(palette.title, in: colorSpace)), at: CGPoint(x: pad, y: footerY), in: ctx)
-        }
-        if !meta.isEmpty {
-            let metaFont = CTFontCreateWithName(config.theme.metaFontName as CFString, max(10, round(minDim * 0.015)), nil)
-            let mLine = makeLine(text: meta, font: metaFont, color: metaColor)
-            let mw = CGFloat(CTLineGetTypographicBounds(mLine, nil, nil, nil))
-            drawTextLine(mLine, at: CGPoint(x: max(pad, canvasSize.width - pad - mw), y: footerY), in: ctx)
+        case 3: // Vertikale Swatch-Seitenleiste rechts neben dem Foto
+            let sideColW = round(innerW * 0.22)
+            let gap = round(minDim * 0.024)
+            let footerH: CGFloat = (config.metadata.hasVisibleHeader) ? round(minDim * 0.09) : 0
+            let mainH = max(60, canvasSize.height - 2 * pad - footerH)
+            let pRect = CGRect(x: pad, y: pad, width: max(60, innerW - sideColW - gap), height: mainH)
+            photoRect = pRect
+            drawClippedImage(image: image, in: pRect, cornerRadius: cornerR, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
+
+            let count = max(1, swatches.count)
+            let sGap = round(minDim * 0.014)
+            let blockH = (mainH - CGFloat(count - 1) * sGap) / CGFloat(count)
+            let colX = pRect.maxX + gap
+            for (idx, color) in swatches.enumerated() {
+                let by = pad + CGFloat(idx) * (blockH + sGap)
+                let rect = CGRect(x: colX, y: by, width: sideColW, height: blockH)
+                ctx.saveGState()
+                ctx.setFillColor(cgColor(color, in: colorSpace))
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: max(3, cornerR * 0.6), cornerHeight: max(3, cornerR * 0.6), transform: nil))
+                ctx.fillPath()
+                ctx.restoreGState()
+
+                let hex = BentoVisualAnalyzer.hexString(for: color)
+                let labelColor = colorLuminance(color) < 0.45
+                    ? CGColor(colorSpace: colorSpace, components: [0.97, 0.97, 0.97, 0.92])!
+                    : CGColor(colorSpace: colorSpace, components: [0.10, 0.10, 0.11, 0.88])!
+                drawTextLine(makeLine(text: hex, font: hexFont, color: labelColor), at: CGPoint(x: rect.minX + 8, y: rect.maxY - 10), in: ctx)
+            }
+
+            if footerH > 0 {
+                let footerY = pRect.maxY + round(minDim * 0.056)
+                if !config.metadata.effectiveTitle.isEmpty {
+                    let tFont = CTFontCreateWithName(config.theme.titleFontName as CFString, max(13, round(minDim * 0.026)), nil)
+                    drawTextLine(makeLine(text: config.metadata.effectiveTitle, font: tFont, color: cgColor(palette.title, in: colorSpace)), at: CGPoint(x: pad, y: footerY), in: ctx)
+                }
+                if !config.metadata.effectiveMetaLine.isEmpty {
+                    let mFont = CTFontCreateWithName(config.theme.metaFontName as CFString, max(10, round(minDim * 0.015)), nil)
+                    let mLine = makeLine(text: config.metadata.effectiveMetaLine, font: mFont, color: metaColor)
+                    let mw = CGFloat(CTLineGetTypographicBounds(mLine, nil, nil, nil))
+                    drawTextLine(mLine, at: CGPoint(x: max(pad, canvasSize.width - pad - mw), y: footerY), in: ctx)
+                }
+            }
+
+        default: // 0: Streifen Unten, 1: Dots Unten
+            let swatchSectionH = round(canvasSize.height * 0.22)
+            let pRect = CGRect(
+                x: pad,
+                y: pad,
+                width: innerW,
+                height: max(60, canvasSize.height - 2 * pad - swatchSectionH)
+            )
+            photoRect = pRect
+            drawClippedImage(image: image, in: pRect, cornerRadius: cornerR, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
+
+            let stripY = pRect.maxY + round(minDim * 0.028)
+            let chipGap = round(minDim * 0.016)
+            let chipCount = max(1, swatches.count)
+            let chipW = (innerW - CGFloat(chipCount - 1) * chipGap) / CGFloat(chipCount)
+            let chipH = round(swatchSectionH * (variant == 0 ? 0.50 : 0.42))
+
+            for (idx, color) in swatches.enumerated() {
+                let cx = pad + CGFloat(idx) * (chipW + chipGap)
+                let chipRect = CGRect(x: cx, y: stripY, width: chipW, height: chipH)
+
+                if variant == 1 {
+                    let d = min(chipW, chipH)
+                    let circleRect = CGRect(x: chipRect.midX - d / 2, y: chipRect.minY, width: d, height: d)
+                    ctx.setFillColor(cgColor(color, in: colorSpace))
+                    ctx.fillEllipse(in: circleRect)
+                } else {
+                    let chipPath = CGPath(roundedRect: chipRect, cornerWidth: max(3, cornerR * 0.6), cornerHeight: max(3, cornerR * 0.6), transform: nil)
+                    ctx.saveGState()
+                    ctx.setFillColor(cgColor(color, in: colorSpace))
+                    ctx.addPath(chipPath)
+                    ctx.fillPath()
+                    ctx.restoreGState()
+                }
+
+                let hex = BentoVisualAnalyzer.hexString(for: color)
+                let line = makeLine(text: hex, font: hexFont, color: metaColor)
+                drawTextLine(line, at: CGPoint(x: cx, y: stripY + chipH + round(minDim * 0.022)), in: ctx)
+            }
+
+            let footerY = stripY + chipH + round(minDim * 0.062)
+            let title = config.metadata.effectiveTitle
+            let meta = config.metadata.effectiveMetaLine
+            if !title.isEmpty {
+                let titleFont = CTFontCreateWithName(config.theme.titleFontName as CFString, max(13, round(minDim * 0.026)), nil)
+                drawTextLine(makeLine(text: title, font: titleFont, color: cgColor(palette.title, in: colorSpace)), at: CGPoint(x: pad, y: footerY), in: ctx)
+            }
+            if !meta.isEmpty {
+                let metaFont = CTFontCreateWithName(config.theme.metaFontName as CFString, max(10, round(minDim * 0.015)), nil)
+                let mLine = makeLine(text: meta, font: metaFont, color: metaColor)
+                let mw = CGFloat(CTLineGetTypographicBounds(mLine, nil, nil, nil))
+                drawTextLine(mLine, at: CGPoint(x: max(pad, canvasSize.width - pad - mw), y: footerY), in: ctx)
+            }
         }
 
         guard let out = ctx.makeImage() else { return nil }
@@ -667,13 +857,13 @@ enum BentoCollageRenderer {
             gridRect: photoRect,
             headerRect: nil,
             slotRects: [photoRect],
-            variantCount: 2,
+            variantCount: 4,
             appliedVariant: variant
         )
         return (out, layout)
     }
 
-    // MARK: - Stil 5: Kino-Storyboard (2–3 gestapelte 2.39:1 Cinemascope-Frames)
+    // MARK: - Stil 5: Kino-Storyboard (Cinemascope / Storyboard-Bogen / 2×2 Sequenz)
 
     private static func renderCinemaStrip(
         images: [CGImage?],
@@ -685,83 +875,424 @@ enum BentoCollageRenderer {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = makeTopLeftContext(size: canvasSize, colorSpace: colorSpace) else { return nil }
 
-        let variant = ((config.layoutVariant % 2) + 2) % 2
+        let variant = ((config.layoutVariant % 3) + 3) % 3
+        let isStoryboard = (variant == 1)
+        let isQuadGrid = (variant == 2)
         let minDim = min(canvasSize.width, canvasSize.height)
-        let bg = BentoRGB(r: 0.039, g: 0.043, b: 0.055)
-        ctx.setFillColor(cgColor(bg, in: colorSpace))
-        ctx.fill(CGRect(origin: .zero, size: canvasSize))
 
-        let frameCount = min(3, max(2, images.count))
+        let canvasRect = CGRect(origin: .zero, size: canvasSize)
+        let bg = isStoryboard
+            ? BentoRGB(r: 0.953, g: 0.941, b: 0.914) // Warmes Storyboard-Papier #F3F0E9
+            : BentoRGB(r: 0.039, g: 0.043, b: 0.055)
+        ctx.setFillColor(cgColor(bg, in: colorSpace))
+        ctx.fill(canvasRect)
+        if isStoryboard {
+            BentoTextureLibrary.drawTexture(.cottonPaper, in: ctx, rect: canvasRect, blendMode: .multiply, alpha: 0.16)
+        } else {
+            BentoTextureLibrary.drawTexture(.filmDust, in: ctx, rect: canvasRect, blendMode: .screen, alpha: 0.10)
+        }
+
         let pad = round(minDim * 0.055)
         let gap = round(minDim * 0.026)
         let availW = canvasSize.width - 2 * pad
-        let headerH: CGFloat = config.metadata.hasVisibleHeader ? round(minDim * 0.09) : 0
+        let headerH: CGFloat = config.metadata.hasVisibleHeader ? round(minDim * 0.095) : 0
         let availH = canvasSize.height - 2 * pad - headerH
 
-        let cinemaAspect: CGFloat = variant == 0 ? 2.39 : 1.85
-        let idealFrameH = availW / cinemaAspect
-        let maxFrameH = (availH - CGFloat(frameCount - 1) * gap) / CGFloat(frameCount)
-        let frameH = min(idealFrameH, maxFrameH)
-        let frameW = min(availW, frameH * cinemaAspect)
-        let totalH = CGFloat(frameCount) * frameH + CGFloat(frameCount - 1) * gap
-        let startY = pad + (headerH > 0 ? headerH * 0.35 : 0) + max(0, (availH - totalH) / 2.0)
-        let startX = (canvasSize.width - frameW) / 2.0
-
         var slotRects: [CGRect] = []
-        for idx in 0..<frameCount {
-            let rect = CGRect(x: startX, y: startY + CGFloat(idx) * (frameH + gap), width: frameW, height: frameH)
-            slotRects.append(rect)
+        var gridBox: CGRect = .zero
 
-            let photo = idx < renderContext.photos.count ? renderContext.photos[idx] : nil
-            let image = idx < images.count ? images[idx] : nil
-            let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
-            let saliency = photo.flatMap { renderContext.saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
+        if isQuadGrid {
+            let count = min(4, max(2, images.count))
+            let cols = 2
+            let rows = Int(ceil(Double(count) / 2.0))
+            let cellW = (availW - gap) / 2.0
+            let targetAspect: CGFloat = 1.78
+            let maxCellH = (availH - CGFloat(max(0, rows - 1)) * gap) / CGFloat(rows)
+            let cellH = min(cellW / targetAspect, maxCellH)
+            let actualW = min(cellW, cellH * targetAspect)
+            let totalW = actualW * CGFloat(cols) + gap
+            let totalH = cellH * CGFloat(rows) + CGFloat(max(0, rows - 1)) * gap
+            let sx = (canvasSize.width - totalW) / 2.0
+            let sy = pad + max(0, (availH - totalH) / 2.0)
+            gridBox = CGRect(x: sx, y: sy, width: totalW, height: totalH)
 
-            drawClippedImage(image: image, in: rect, cornerRadius: 2, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
-            ctx.saveGState()
-            ctx.setStrokeColor(CGColor(colorSpace: colorSpace, components: [1, 1, 1, 0.14])!)
-            ctx.setLineWidth(1.0)
-            ctx.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
-            ctx.restoreGState()
+            for idx in 0..<count {
+                let r = idx / 2
+                let c = idx % 2
+                let rect = CGRect(
+                    x: sx + CGFloat(c) * (actualW + gap),
+                    y: sy + CGFloat(r) * (cellH + gap),
+                    width: actualW,
+                    height: cellH
+                )
+                slotRects.append(rect)
+                let photo = idx < renderContext.photos.count ? renderContext.photos[idx] : nil
+                let image = idx < images.count ? images[idx] : nil
+                let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
+                let saliency = photo.flatMap { renderContext.saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
+                drawClippedImage(image: image, in: rect, cornerRadius: 2, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
+                ctx.saveGState()
+                ctx.setStrokeColor(CGColor(colorSpace: colorSpace, components: [1, 1, 1, 0.16])!)
+                ctx.setLineWidth(1.0)
+                ctx.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
+                ctx.restoreGState()
+            }
+        } else {
+            let frameCount = min(3, max(2, images.count))
+            let cinemaAspect: CGFloat = isStoryboard ? 1.85 : 2.39
+            let idealFrameH = availW / cinemaAspect
+            let maxFrameH = (availH - CGFloat(frameCount - 1) * (gap + (isStoryboard ? round(minDim * 0.022) : 0))) / CGFloat(frameCount)
+            let frameH = min(idealFrameH, maxFrameH)
+            let frameW = min(availW, frameH * cinemaAspect)
+            let rowStep = frameH + gap + (isStoryboard ? round(minDim * 0.022) : 0)
+            let totalH = CGFloat(frameCount) * frameH + CGFloat(frameCount - 1) * (rowStep - frameH)
+            let startY = pad + (headerH > 0 ? headerH * 0.35 : 0) + max(0, (availH - totalH) / 2.0)
+            let startX = (canvasSize.width - frameW) / 2.0
+            gridBox = CGRect(x: startX, y: startY, width: frameW, height: totalH)
+
+            let scFont = CTFontCreateWithName("Menlo-Regular" as CFString, max(8.5, round(minDim * 0.013)), nil)
+            let inkColor = CGColor(colorSpace: colorSpace, components: [0.16, 0.15, 0.14, 0.72])!
+
+            for idx in 0..<frameCount {
+                let rect = CGRect(x: startX, y: startY + CGFloat(idx) * rowStep, width: frameW, height: frameH)
+                slotRects.append(rect)
+
+                let photo = idx < renderContext.photos.count ? renderContext.photos[idx] : nil
+                let image = idx < images.count ? images[idx] : nil
+                let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
+                let saliency = photo.flatMap { renderContext.saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
+
+                drawClippedImage(image: image, in: rect, cornerRadius: isStoryboard ? 3 : 2, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
+                ctx.saveGState()
+                ctx.setStrokeColor(CGColor(colorSpace: colorSpace, components: isStoryboard ? [0.1, 0.1, 0.1, 0.28] : [1, 1, 1, 0.14])!)
+                ctx.setLineWidth(1.0)
+                ctx.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
+                ctx.restoreGState()
+
+                if isStoryboard {
+                    let scLabel = String(format: "SC. %02d   ·   00:0%d:12", idx + 1, (idx + 1) * 4)
+                    drawTextLine(makeLine(text: scLabel, font: scFont, color: inkColor), at: CGPoint(x: rect.minX, y: rect.maxY + round(minDim * 0.020)), in: ctx)
+                }
+            }
         }
 
-        // Filmischer Untertitel unter dem mittleren/letzten Frame
+        // Filmischer Untertitel / Storyboard-Titel unten
         if let subtitleText = [!config.metadata.effectiveSubtitle.isEmpty ? config.metadata.effectiveSubtitle : nil,
                                !config.metadata.effectiveTitle.isEmpty ? config.metadata.effectiveTitle : nil,
                                !config.metadata.effectiveMetaLine.isEmpty ? config.metadata.effectiveMetaLine : nil]
             .compactMap({ $0 })
             .first {
-            let subFont = CTFontCreateWithName("HelveticaNeue-Medium" as CFString, max(12, round(minDim * 0.026)), nil)
-            let yellowSub = CGColor(colorSpace: colorSpace, components: [0.965, 0.855, 0.455, 0.94])!
-            let line = makeLine(text: subtitleText, font: subFont, color: yellowSub)
+            let subFont = CTFontCreateWithName(isStoryboard ? "Georgia-Bold" as CFString : "HelveticaNeue-Medium" as CFString, max(12, round(minDim * 0.026)), nil)
+            let subColor = isStoryboard
+                ? CGColor(colorSpace: colorSpace, components: [0.12, 0.11, 0.10, 0.94])!
+                : CGColor(colorSpace: colorSpace, components: [0.965, 0.855, 0.455, 0.94])!
+            let line = makeLine(text: subtitleText, font: subFont, color: subColor)
             let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-            let y = (slotRects.last?.maxY ?? (canvasSize.height - pad)) + round(minDim * 0.044)
+            let y = (slotRects.last?.maxY ?? (canvasSize.height - pad)) + round(minDim * (isStoryboard ? 0.056 : 0.044))
             drawTextLine(line, at: CGPoint(x: max(pad, (canvasSize.width - w) / 2.0), y: min(canvasSize.height - pad * 0.4, y)), in: ctx)
         }
 
         guard let out = ctx.makeImage() else { return nil }
         let layout = BentoLayoutResult(
             canvasSize: canvasSize,
-            gridRect: CGRect(x: startX, y: startY, width: frameW, height: totalH),
+            gridRect: gridBox,
             headerRect: nil,
             slotRects: slotRects,
-            variantCount: 2,
+            variantCount: 3,
             appliedVariant: variant
         )
         return (out, layout)
     }
 
-    // MARK: - Stil 6: Scrapbook / Polaroid-Tisch
+    // MARK: - Neue Stile: Lookbook (Editorial Spread mit Negativraum) & Overlay-Karte (PiP)
 
-    private static func scrapbookRowDistribution(count: Int, gridAspect: CGFloat, variant: Int) -> [Int] {
-        let alt = (variant % 2) != 0
+    private static func renderLookbook(
+        images: [CGImage?],
+        config: BentoCollageConfig,
+        maxDimension: CGFloat,
+        context renderContext: BentoRenderContext
+    ) -> (image: CGImage, layout: BentoLayoutResult)? {
+        let canvasSize = config.aspect.canvasSize(maxDimension: maxDimension)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = makeTopLeftContext(size: canvasSize, colorSpace: colorSpace) else { return nil }
+
+        let variant = ((config.layoutVariant % 3) + 3) % 3
+        let minDim = min(canvasSize.width, canvasSize.height)
+        let palette = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette, adaptiveDark: renderContext.adaptiveDarkPalette)
+
+        let canvasRect = CGRect(origin: .zero, size: canvasSize)
+        ctx.setFillColor(cgColor(palette.background, in: colorSpace))
+        ctx.fill(canvasRect)
+        BentoTextureLibrary.drawThemeBackdropTexture(for: config.theme, in: ctx, rect: canvasRect)
+
+        let count = min(5, max(2, max(images.count, renderContext.photos.count)))
+        let pad = round(minDim * 0.058 * config.spacing.paddingMultiplier)
+        let gap = round(minDim * 0.022 * config.spacing.gapMultiplier)
+        let inner = CGRect(x: pad, y: pad, width: canvasSize.width - 2 * pad, height: canvasSize.height - 2 * pad)
+        let cornerR = max(2, round(minDim * config.theme.tileCornerRadiusRatio))
+
+        var slotRects: [CGRect] = []
+        var typoRect: CGRect = .zero
+
+        switch variant {
+        case 1: // Galerie-Spalte: links ruhige Typo + Mini-Foto, rechts vertikale Serie
+            let leftW = round(inner.width * 0.36)
+            let rightW = max(60, inner.width - leftW - gap)
+            typoRect = CGRect(x: inner.minX, y: inner.minY, width: leftW, height: inner.height * 0.44)
+
+            let rightCount = max(1, count - 1)
+            let rGap = gap
+            let rH = (inner.height - CGFloat(rightCount - 1) * rGap) / CGFloat(rightCount)
+            // Hero (Slot 0) steht groß rechts oben!
+            let heroRect = CGRect(x: inner.minX + leftW + gap, y: inner.minY, width: rightW, height: rH)
+            slotRects.append(heroRect)
+
+            // Slot 1 als kleines Detail-Bild unten links unter der Typo
+            let detailH = min(inner.height * 0.40, leftW * 1.15)
+            let detailRect = CGRect(x: inner.minX, y: inner.maxY - detailH, width: leftW, height: detailH)
+            if count >= 2 {
+                slotRects.append(detailRect)
+            }
+            for idx in 2..<count {
+                let rIdx = idx - 1
+                let rect = CGRect(x: inner.minX + leftW + gap, y: inner.minY + CGFloat(rIdx) * (rH + rGap), width: rightW, height: rH)
+                slotRects.append(rect)
+            }
+
+        case 2: // Fokus + Rand: zentriertes großes Hero oben, Typo unten links, Detailstreifen unten rechts
+            let heroH = round(inner.height * 0.68)
+            let heroInset = round(inner.width * 0.06)
+            slotRects.append(CGRect(x: inner.minX + heroInset, y: inner.minY, width: inner.width - 2 * heroInset, height: heroH))
+
+            let botY = inner.minY + heroH + gap * 1.2
+            let botH = max(40, inner.maxY - botY)
+            typoRect = CGRect(x: inner.minX, y: botY, width: inner.width * 0.44, height: botH)
+
+            let secCount = count - 1
+            let stripX = inner.minX + inner.width * 0.48
+            let stripW = max(40, inner.maxX - stripX)
+            let cellW = (stripW - CGFloat(max(0, secCount - 1)) * gap * 0.7) / CGFloat(max(1, secCount))
+            for i in 0..<secCount {
+                slotRects.append(CGRect(x: stripX + CGFloat(i) * (cellW + gap * 0.7), y: botY, width: cellW, height: botH))
+            }
+
+        default: // 0: Editorial Spread (großer Hero links oben, Luft + Typo rechts oben, Detailreihe unten)
+            let topH = round(inner.height * 0.64)
+            let heroW = round(inner.width * 0.60)
+            slotRects.append(CGRect(x: inner.minX, y: inner.minY, width: heroW, height: topH))
+
+            typoRect = CGRect(x: inner.minX + heroW + gap, y: inner.minY, width: max(40, inner.width - heroW - gap), height: topH)
+
+            let secCount = count - 1
+            let botY = inner.minY + topH + gap
+            let botH = max(40, inner.maxY - botY)
+            let cellW = (inner.width - CGFloat(max(0, secCount - 1)) * gap) / CGFloat(max(1, secCount))
+            for i in 0..<secCount {
+                slotRects.append(CGRect(x: inner.minX + CGFloat(i) * (cellW + gap), y: botY, width: cellW, height: botH))
+            }
+        }
+
+        for (idx, rect) in slotRects.enumerated() {
+            let photo = idx < renderContext.photos.count ? renderContext.photos[idx] : nil
+            let image = idx < images.count ? images[idx] : nil
+            let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
+            let saliency = photo.flatMap { renderContext.saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
+            drawTile(
+                image: image,
+                in: rect,
+                cornerRadius: cornerR,
+                theme: config.theme,
+                palette: palette,
+                minDim: minDim,
+                saliency: saliency,
+                crop: crop,
+                colorSpace: colorSpace,
+                context: ctx
+            )
+        }
+
+        // Typo-Block im Negativraum
+        if !typoRect.isEmpty {
+            let titleText = config.metadata.effectiveTitle.isEmpty ? "NOTES" : config.metadata.effectiveTitle
+            let subtitleText = config.metadata.effectiveSubtitle
+            let metaText = config.metadata.effectiveMetaLine
+            let cameraText = (config.metadata.showExif ? renderContext.photos.first?.formattedCameraLine : nil) ?? ""
+
+            var cy = typoRect.minY + round(minDim * 0.01)
+            ctx.setFillColor(cgColor(palette.accent, in: colorSpace))
+            ctx.fill(CGRect(x: typoRect.minX, y: cy, width: min(typoRect.width * 0.45, round(minDim * 0.08)), height: max(2, round(minDim * 0.004))))
+            cy += round(minDim * 0.022)
+
+            if config.metadata.showTitle || !config.metadata.effectiveTitle.isEmpty {
+                let tFont = fittedFont(name: config.theme.titleFontName, text: titleText, preferredSize: round(minDim * 0.036), minSize: 13, maxWidth: typoRect.width)
+                drawTextLine(makeLine(text: titleText, font: tFont, color: cgColor(palette.title, in: colorSpace)), at: CGPoint(x: typoRect.minX, y: cy + CTFontGetAscent(tFont)), in: ctx)
+                cy += CTFontGetSize(tFont) * 1.45
+            }
+            if !subtitleText.isEmpty && cy + 20 < typoRect.maxY {
+                let sFont = fittedFont(name: "Georgia-Italic", text: subtitleText, preferredSize: round(minDim * 0.021), minSize: 10, maxWidth: typoRect.width)
+                drawTextLine(makeLine(text: subtitleText, font: sFont, color: cgColor(palette.title, in: colorSpace)), at: CGPoint(x: typoRect.minX, y: cy + CTFontGetAscent(sFont)), in: ctx)
+                cy += CTFontGetSize(sFont) * 1.5
+            }
+            let detailLines = [metaText, cameraText].filter { !$0.isEmpty }
+            for item in detailLines where cy + 14 < typoRect.maxY {
+                let mFont = fittedFont(name: config.theme.metaFontName, text: item, preferredSize: round(minDim * 0.016), minSize: 9, maxWidth: typoRect.width)
+                drawTextLine(makeLine(text: item, font: mFont, color: cgColor(palette.meta, in: colorSpace)), at: CGPoint(x: typoRect.minX, y: cy + CTFontGetAscent(mFont)), in: ctx)
+                cy += CTFontGetSize(mFont) * 1.5
+            }
+        }
+
+        guard let out = ctx.makeImage() else { return nil }
+        let layout = BentoLayoutResult(
+            canvasSize: canvasSize,
+            gridRect: inner,
+            headerRect: nil,
+            slotRects: slotRects,
+            variantCount: 3,
+            appliedVariant: variant
+        )
+        return (out, layout)
+    }
+
+    private static func renderOverlayCard(
+        images: [CGImage?],
+        config: BentoCollageConfig,
+        maxDimension: CGFloat,
+        context renderContext: BentoRenderContext
+    ) -> (image: CGImage, layout: BentoLayoutResult)? {
+        let canvasSize = config.aspect.canvasSize(maxDimension: maxDimension)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = makeTopLeftContext(size: canvasSize, colorSpace: colorSpace) else { return nil }
+
+        let variant = ((config.layoutVariant % 3) + 3) % 3
+        let minDim = min(canvasSize.width, canvasSize.height)
+        let fullRect = CGRect(origin: .zero, size: canvasSize)
+        let palette = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette, adaptiveDark: renderContext.adaptiveDarkPalette)
+
+        // 1. Vollflächiger Hero-Hintergrund (Slot 0)
+        let heroPhoto = renderContext.photos.first
+        let heroImg = images.first ?? nil
+        let heroCrop = heroPhoto.flatMap { config.slotCrops[$0.id] } ?? .identity
+        let heroSal = heroPhoto.flatMap { renderContext.saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
+        drawClippedImage(image: heroImg, in: fullRect, cornerRadius: 0, saliency: heroSal, crop: heroCrop, colorSpace: colorSpace, ctx: ctx)
+
+        // Sanfte Schutz-Vignette oben & unten für Text + Tiefe
+        if let vGrad = CGGradient(
+            colorsSpace: colorSpace,
+            colors: [
+                CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0.42])!,
+                CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0.08])!,
+                CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0.36])!
+            ] as CFArray,
+            locations: [0.0, 0.5, 1.0]
+        ) {
+            ctx.saveGState()
+            ctx.drawLinearGradient(vGrad, start: .zero, end: CGPoint(x: 0, y: canvasSize.height), options: [])
+            ctx.restoreGState()
+        }
+
+        let pad = round(minDim * 0.064)
+        var slotRects: [CGRect] = [fullRect]
+        var slotAngles: [CGFloat] = [0]
+        var insetSpecs: [(index: Int, rect: CGRect, angle: CGFloat)] = []
+
+        if variant == 2 && max(images.count, renderContext.photos.count) >= 3 {
+            let cw = round(canvasSize.width * 0.36)
+            let ch = round(cw * 1.22)
+            let r1 = CGRect(x: canvasSize.width - pad - cw * 1.15, y: canvasSize.height - pad - ch * 1.12, width: cw, height: ch)
+            let r2 = CGRect(x: canvasSize.width - pad - cw * 0.88, y: canvasSize.height - pad - ch * 0.88, width: cw, height: ch)
+            insetSpecs.append((1, r1, -0.045))
+            insetSpecs.append((2, r2, 0.032))
+            slotRects.append(r1)
+            slotRects.append(r2)
+            slotAngles.append(-0.045)
+            slotAngles.append(0.032)
+        } else {
+            let cw = round(canvasSize.width * 0.40)
+            let ch = round(cw * 1.24)
+            let isLeft = (variant == 1)
+            let ix = isLeft ? pad : (canvasSize.width - pad - cw)
+            let iy = canvasSize.height - pad - ch
+            let r = CGRect(x: ix, y: iy, width: cw, height: ch)
+            let angle: CGFloat = isLeft ? -0.024 : 0.022
+            insetSpecs.append((1, r, angle))
+            slotRects.append(r)
+            slotAngles.append(angle)
+        }
+
+        let frameBorder = max(4, round(minDim * 0.010))
+        let insetCorner = max(4, round(minDim * 0.016))
+
+        for spec in insetSpecs {
+            let idx = spec.index
+            let cardRect = spec.rect
+            let photo = idx < renderContext.photos.count ? renderContext.photos[idx] : nil
+            let img = idx < images.count ? images[idx] : nil
+            let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
+            let sal = photo.flatMap { renderContext.saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
+
+            ctx.saveGState()
+            ctx.translateBy(x: cardRect.midX, y: cardRect.midY)
+            ctx.rotate(by: spec.angle)
+            ctx.translateBy(x: -cardRect.midX, y: -cardRect.midY)
+
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: round(minDim * 0.014)), blur: round(minDim * 0.032), color: CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0.42])!)
+            let frameBg = config.theme.isDark
+                ? CGColor(colorSpace: colorSpace, components: [0.14, 0.14, 0.16, 1.0])!
+                : CGColor(colorSpace: colorSpace, components: [0.985, 0.982, 0.974, 1.0])!
+            ctx.setFillColor(frameBg)
+            ctx.addPath(CGPath(roundedRect: cardRect, cornerWidth: insetCorner, cornerHeight: insetCorner, transform: nil))
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            let innerRect = cardRect.insetBy(dx: frameBorder, dy: frameBorder)
+            drawClippedImage(image: img, in: innerRect, cornerRadius: max(2, insetCorner * 0.65), saliency: sal, crop: crop, colorSpace: colorSpace, ctx: ctx)
+            ctx.restoreGState()
+        }
+
+        // Titel / Ort oben auf freier Fläche
+        if config.metadata.hasVisibleHeader {
+            let white = CGColor(colorSpace: colorSpace, components: [0.985, 0.980, 0.968, 0.96])!
+            let subWhite = CGColor(colorSpace: colorSpace, components: [0.92, 0.91, 0.89, 0.85])!
+            let titleText = config.metadata.effectiveTitle
+            let metaText = config.metadata.effectiveMetaLine
+            var y = pad
+            if !titleText.isEmpty {
+                let tFont = fittedFont(name: config.theme.titleFontName, text: titleText, preferredSize: round(minDim * 0.044), minSize: 16, maxWidth: canvasSize.width - 2 * pad)
+                drawTextLine(makeLine(text: titleText, font: tFont, color: white), at: CGPoint(x: pad, y: y + CTFontGetAscent(tFont)), in: ctx)
+                y += CTFontGetSize(tFont) * 1.28
+            }
+            if !metaText.isEmpty {
+                let mFont = fittedFont(name: config.theme.metaFontName, text: metaText, preferredSize: round(minDim * 0.019), minSize: 10, maxWidth: canvasSize.width - 2 * pad)
+                drawTextLine(makeLine(text: metaText, font: mFont, color: subWhite), at: CGPoint(x: pad, y: y + CTFontGetAscent(mFont)), in: ctx)
+            }
+        }
+
+        let hitOrder = Array(insetSpecs.map(\.index).reversed()) + [0]
+        guard let out = ctx.makeImage() else { return nil }
+        let layout = BentoLayoutResult(
+            canvasSize: canvasSize,
+            gridRect: fullRect,
+            headerRect: nil,
+            slotRects: slotRects,
+            slotAngles: slotAngles,
+            hitTestOrder: hitOrder,
+            variantCount: 3,
+            appliedVariant: variant
+        )
+        return (out, layout)
+    }
+
+    // MARK: - Stil 6: Scrapbook / Polaroid-Tisch (Tisch / Fächer / Kaskade / Pinboard)
+
+    private static func scrapbookRowDistribution(count: Int, gridAspect: CGFloat) -> [Int] {
         if gridAspect < 0.72 {
             // Schlankes Hochformat (z. B. 9:16 Story)
             switch count {
             case 2: return [1, 1]
-            case 3: return alt ? [2, 1] : [1, 2]
+            case 3: return [1, 2]
             case 4: return [2, 2]
-            case 5: return alt ? [1, 2, 2] : [2, 1, 2]
+            case 5: return [2, 1, 2]
             case 6: return [2, 2, 2]
             case 7: return [2, 3, 2]
             case 8: return [3, 2, 3]
@@ -770,11 +1301,11 @@ enum BentoCollageRenderer {
         } else if gridAspect <= 1.20 {
             // Hoch/Quadrat (4:5, 1:1)
             switch count {
-            case 2: return alt ? [1, 1] : [2]
-            case 3: return alt ? [2, 1] : [1, 2]
+            case 2: return [2]
+            case 3: return [1, 2]
             case 4: return [2, 2]
-            case 5: return alt ? [2, 3] : [2, 1, 2]
-            case 6: return alt ? [2, 2, 2] : [3, 3]
+            case 5: return [2, 1, 2]
+            case 6: return [3, 3]
             case 7: return [2, 3, 2]
             case 8: return [3, 2, 3]
             default: return [3, 3, 3]
@@ -785,7 +1316,7 @@ enum BentoCollageRenderer {
             case 2: return [2]
             case 3: return [3]
             case 4: return [2, 2]
-            case 5: return alt ? [2, 3] : [3, 2]
+            case 5: return [3, 2]
             case 6: return [3, 3]
             case 7: return [4, 3]
             case 8: return [4, 4]
@@ -804,12 +1335,17 @@ enum BentoCollageRenderer {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = makeTopLeftContext(size: canvasSize, colorSpace: colorSpace) else { return nil }
 
-        let variant = ((config.layoutVariant % 2) + 2) % 2
+        let variant = ((config.layoutVariant % 4) + 4) % 4
+        let isFan = (variant == 1)
+        let isCascade = (variant == 2)
+        let isPinboard = (variant == 3)
         let minDim = min(canvasSize.width, canvasSize.height)
-        let palette = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette)
+        let palette = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette, adaptiveDark: renderContext.adaptiveDarkPalette)
 
+        let canvasRect = CGRect(origin: .zero, size: canvasSize)
         ctx.setFillColor(cgColor(palette.background, in: colorSpace))
-        ctx.fill(CGRect(origin: .zero, size: canvasSize))
+        ctx.fill(canvasRect)
+        BentoTextureLibrary.drawThemeBackdropTexture(for: config.theme, in: ctx, rect: canvasRect)
 
         let count = max(2, min(BentoCollageLimits.maxPhotos, images.count))
         let pad = round(minDim * 0.058)
@@ -834,61 +1370,7 @@ enum BentoCollageRenderer {
         }
 
         let gridAspect = gridArea.width / max(1, gridArea.height)
-        let rowCounts = scrapbookRowDistribution(count: count, gridAspect: gridAspect, variant: variant)
-        let maxCols = max(1, rowCounts.max() ?? 2)
-        let rowCount = max(1, rowCounts.count)
         let cardAspectRatio: CGFloat = 1.16
-
-        // Gibt es eine Einzel-Reihe (z. B. die Mitte von [2, 1, 2]), bekommt das Hero-Foto dort Extra-Präsenz.
-        let singleRowIndices = rowCounts.enumerated().compactMap { $0.element == 1 ? $0.offset : nil }
-        let prominentHeroRow: Int? = (rowCounts.count >= 2 && maxCols >= 2) ? singleRowIndices.first : nil
-
-        let horizStepRatio: CGFloat = 0.90
-        let vertStepRatio: CGFloat = rowCount >= 3 ? 0.85 : 0.89
-
-        let maxWFromWidth: CGFloat
-        if maxCols == 1 {
-            maxWFromWidth = gridArea.width * 0.72
-        } else {
-            let spanFactorX = 1.0 + horizStepRatio * CGFloat(maxCols - 1)
-            maxWFromWidth = (gridArea.width * 0.94) / (1.06 * spanFactorX)
-        }
-
-        let heroHeightBonus: CGFloat = prominentHeroRow != nil ? 0.14 : 0.0
-        let spanFactorY = 1.0 + vertStepRatio * CGFloat(rowCount - 1) + heroHeightBonus
-        let maxHFromHeight = (gridArea.height * 0.92) / (1.04 * spanFactorY)
-        let maxWFromHeight = maxHFromHeight / cardAspectRatio
-
-        let baseW = max(32, min(maxWFromWidth, maxWFromHeight))
-        let baseH = baseW * cardAspectRatio
-
-        let angles: [CGFloat] = variant == 0
-            ? [-0.068, 0.048, -0.042, 0.062, -0.052, 0.038, -0.060, 0.052, -0.036]
-            : [0.052, -0.058, 0.040, -0.048, 0.065, -0.044, 0.054, -0.062, 0.038]
-
-        // Reihenhöhen vorab berechnen, damit der gesamte Cluster sauber vertikal zentriert sitzt
-        let rowHeights: [CGFloat] = rowCounts.enumerated().map { rIdx, _ in
-            if rIdx == prominentHeroRow {
-                let heroW = min(gridArea.width * 0.74, baseW * 1.18)
-                return heroW * cardAspectRatio
-            }
-            return baseH
-        }
-        var totalClusterHeight: CGFloat = rowHeights.first ?? baseH
-        for rIdx in 1..<rowHeights.count {
-            let avgH = (rowHeights[rIdx - 1] + rowHeights[rIdx]) * 0.5
-            totalClusterHeight += avgH * vertStepRatio
-        }
-        var cursorCenterY = gridArea.minY + max(0, (gridArea.height - totalClusterHeight) * 0.5) + (rowHeights.first ?? baseH) * 0.5
-
-        // Foto-Indizes den Reihen zuordnen: Hero (Slot 0) wandert in `prominentHeroRow`, falls vorhanden
-        var orderedPhotoIndices = Array(0..<count)
-        if let heroRow = prominentHeroRow {
-            let targetFlatIndex = rowCounts.prefix(heroRow).reduce(0, +)
-            if targetFlatIndex < orderedPhotoIndices.count, targetFlatIndex != 0 {
-                orderedPhotoIndices.swapAt(0, targetFlatIndex)
-            }
-        }
 
         struct ScrapbookCard {
             let photoIndex: Int
@@ -900,47 +1382,162 @@ enum BentoCollageRenderer {
         }
 
         var cards: [ScrapbookCard] = []
-        var flatCursor = 0
 
-        for (rIdx, colsInRow) in rowCounts.enumerated() {
-            let isProminentHeroRow = (rIdx == prominentHeroRow)
-            let w = isProminentHeroRow ? min(gridArea.width * 0.74, baseW * 1.18) : baseW
-            let h = w * cardAspectRatio
+        if isFan {
+            // Fächer-Arrangement: harmonischer Fächerbogen, Hero (Slot 0) groß vorn im Schwerpunkt
+            let heroW = min(gridArea.width * 0.56, gridArea.height * 0.56 / cardAspectRatio)
+            let heroH = heroW * cardAspectRatio
+            let sideCount = count - 1
+            let sideW = max(56, min(heroW * 0.82, (gridArea.width * 0.72) / max(1.6, CGFloat(count) * 0.52)))
+            let sideH = sideW * cardAspectRatio
 
-            let stepX = w * horizStepRatio
-            let rowSpanW = w + CGFloat(max(0, colsInRow - 1)) * stepX
-            let rowStartCenterX = gridArea.midX - rowSpanW * 0.5 + w * 0.5
-
-            // Bei 2 Fotos übereinander ([1, 1]) leicht diagonal versetzen für organischen Tisch-Look
-            let diagonalShiftX: CGFloat = (colsInRow == 1 && count == 2)
-                ? (rIdx == 0 ? -gridArea.width * 0.08 : gridArea.width * 0.08)
-                : 0
-
-            for col in 0..<colsInRow {
-                guard flatCursor < orderedPhotoIndices.count else { break }
-                let photoIdx = orderedPhotoIndices[flatCursor]
-                flatCursor += 1
-
-                let staggerY: CGFloat = colsInRow >= 3 ? (col.isMultiple(of: 2) ? -h * 0.025 : h * 0.025) : 0
-                let cx = rowStartCenterX + CGFloat(col) * stepX + diagonalShiftX
-                let cy = cursorCenterY + staggerY
-                let rect = CGRect(x: cx - w * 0.5, y: cy - h * 0.5, width: w, height: h)
-
-                let angle = isProminentHeroRow ? (variant == 0 ? -0.026 : 0.024) : angles[photoIdx % angles.count]
-                let tapeTilt: CGFloat = (photoIdx.isMultiple(of: 2) ? -0.04 : 0.04)
+            for pIdx in 1..<count {
+                let i = pIdx - 1
+                let t: CGFloat = sideCount <= 1 ? 0.5 : CGFloat(i) / CGFloat(sideCount - 1) // 0...1
+                let signed = (t - 0.5) * 2.0 // -1...1
+                let angle = signed * 0.22
+                let maxSpreadX = max(20, (gridArea.width - sideW) * 0.44)
+                let cx = gridArea.midX + signed * maxSpreadX
+                let arcDropY = abs(signed) * (gridArea.height * 0.11)
+                let rowLift: CGFloat = (count >= 6 && pIdx.isMultiple(of: 2)) ? -gridArea.height * 0.14 : gridArea.height * 0.04
+                let rawCy = gridArea.midY + rowLift + arcDropY
+                let minCy = gridArea.minY + sideH * 0.52
+                let maxCy = gridArea.maxY - sideH * 0.52
+                let cy = min(maxCy, max(minCy, rawCy))
+                let rect = CGRect(x: cx - sideW * 0.5, y: cy - sideH * 0.5, width: sideW, height: sideH)
                 cards.append(ScrapbookCard(
-                    photoIndex: photoIdx,
+                    photoIndex: pIdx,
                     rect: rect,
                     center: CGPoint(x: cx, y: cy),
                     angle: angle,
-                    tapeTilt: tapeTilt,
-                    tapeCornerStyle: photoIdx % 3
+                    tapeTilt: pIdx.isMultiple(of: 2) ? -0.04 : 0.04,
+                    tapeCornerStyle: pIdx % 3
                 ))
             }
 
-            if rIdx + 1 < rowHeights.count {
-                let avgH = (rowHeights[rIdx] + rowHeights[rIdx + 1]) * 0.5
-                cursorCenterY += avgH * vertStepRatio
+            let heroCenter = CGPoint(x: gridArea.midX, y: min(gridArea.maxY - heroH * 0.52, gridArea.midY + gridArea.height * 0.04))
+            let heroRect = CGRect(x: heroCenter.x - heroW * 0.5, y: heroCenter.y - heroH * 0.5, width: heroW, height: heroH)
+            cards.append(ScrapbookCard(
+                photoIndex: 0,
+                rect: heroRect,
+                center: heroCenter,
+                angle: -0.018,
+                tapeTilt: 0.03,
+                tapeCornerStyle: 0
+            ))
+        } else if isCascade {
+            // Diagonale Kaskade von links oben nach rechts unten (Hero zentral-unten vorn)
+            let w = min(gridArea.width * (count <= 4 ? 0.52 : 0.42), gridArea.height / (cardAspectRatio * max(1.6, CGFloat(count) * 0.42)))
+            let h = w * cardAspectRatio
+            for idx in 0..<count {
+                let frac = CGFloat(idx) / CGFloat(max(1, count - 1))
+                let cx = gridArea.minX + w * 0.52 + frac * max(10, gridArea.width - w * 1.04)
+                let cy = gridArea.minY + h * 0.52 + frac * max(10, gridArea.height - h * 1.04)
+                let rect = CGRect(x: cx - w * 0.5, y: cy - h * 0.5, width: w, height: h)
+                let angle: CGFloat = idx.isMultiple(of: 2) ? -0.048 : 0.042
+                cards.append(ScrapbookCard(
+                    photoIndex: idx,
+                    rect: rect,
+                    center: CGPoint(x: cx, y: cy),
+                    angle: idx == 0 ? -0.022 : angle,
+                    tapeTilt: idx.isMultiple(of: 2) ? -0.04 : 0.04,
+                    tapeCornerStyle: idx % 3
+                ))
+            }
+        } else {
+            // Variante 0 (Tisch) & Variante 3 (Pinboard): Zeilencluster mit optionalem Hero-Row
+            let rowCounts = scrapbookRowDistribution(count: count, gridAspect: gridAspect)
+            let maxCols = max(1, rowCounts.max() ?? 2)
+            let rowCount = max(1, rowCounts.count)
+
+            let singleRowIndices = rowCounts.enumerated().compactMap { $0.element == 1 ? $0.offset : nil }
+            let prominentHeroRow: Int? = (rowCounts.count >= 2 && maxCols >= 2) ? singleRowIndices.first : nil
+
+            let horizStepRatio: CGFloat = isPinboard ? 1.04 : 0.90
+            let vertStepRatio: CGFloat = isPinboard ? (rowCount >= 3 ? 0.98 : 1.02) : (rowCount >= 3 ? 0.85 : 0.89)
+
+            let maxWFromWidth: CGFloat
+            if maxCols == 1 {
+                maxWFromWidth = gridArea.width * 0.72
+            } else {
+                let spanFactorX = 1.0 + horizStepRatio * CGFloat(maxCols - 1)
+                maxWFromWidth = (gridArea.width * 0.94) / (1.06 * spanFactorX)
+            }
+
+            let heroHeightBonus: CGFloat = prominentHeroRow != nil ? 0.14 : 0.0
+            let spanFactorY = 1.0 + vertStepRatio * CGFloat(rowCount - 1) + heroHeightBonus
+            let maxHFromHeight = (gridArea.height * 0.92) / (1.04 * spanFactorY)
+            let maxWFromHeight = maxHFromHeight / cardAspectRatio
+
+            let baseW = max(32, min(maxWFromWidth, maxWFromHeight))
+            let baseH = baseW * cardAspectRatio
+
+            let angles: [CGFloat] = isPinboard
+                ? [-0.014, 0.012, -0.010, 0.015, -0.012, 0.011, -0.015, 0.013, -0.010]
+                : [-0.068, 0.048, -0.042, 0.062, -0.052, 0.038, -0.060, 0.052, -0.036]
+
+            let rowHeights: [CGFloat] = rowCounts.enumerated().map { rIdx, _ in
+                if rIdx == prominentHeroRow {
+                    let heroW = min(gridArea.width * 0.74, baseW * 1.18)
+                    return heroW * cardAspectRatio
+                }
+                return baseH
+            }
+            var totalClusterHeight: CGFloat = rowHeights.first ?? baseH
+            for rIdx in 1..<rowHeights.count {
+                let avgH = (rowHeights[rIdx - 1] + rowHeights[rIdx]) * 0.5
+                totalClusterHeight += avgH * vertStepRatio
+            }
+            var cursorCenterY = gridArea.minY + max(0, (gridArea.height - totalClusterHeight) * 0.5) + (rowHeights.first ?? baseH) * 0.5
+
+            var orderedPhotoIndices = Array(0..<count)
+            if let heroRow = prominentHeroRow {
+                let targetFlatIndex = rowCounts.prefix(heroRow).reduce(0, +)
+                if targetFlatIndex < orderedPhotoIndices.count, targetFlatIndex != 0 {
+                    orderedPhotoIndices.swapAt(0, targetFlatIndex)
+                }
+            }
+
+            var flatCursor = 0
+            for (rIdx, colsInRow) in rowCounts.enumerated() {
+                let isProminentHeroRow = (rIdx == prominentHeroRow)
+                let w = isProminentHeroRow ? min(gridArea.width * 0.74, baseW * 1.18) : baseW
+                let h = w * cardAspectRatio
+
+                let stepX = w * horizStepRatio
+                let rowSpanW = w + CGFloat(max(0, colsInRow - 1)) * stepX
+                let rowStartCenterX = gridArea.midX - rowSpanW * 0.5 + w * 0.5
+
+                let diagonalShiftX: CGFloat = (colsInRow == 1 && count == 2)
+                    ? (rIdx == 0 ? -gridArea.width * 0.08 : gridArea.width * 0.08)
+                    : 0
+
+                for col in 0..<colsInRow {
+                    guard flatCursor < orderedPhotoIndices.count else { break }
+                    let photoIdx = orderedPhotoIndices[flatCursor]
+                    flatCursor += 1
+
+                    let staggerY: CGFloat = (!isPinboard && colsInRow >= 3) ? (col.isMultiple(of: 2) ? -h * 0.025 : h * 0.025) : 0
+                    let cx = rowStartCenterX + CGFloat(col) * stepX + diagonalShiftX
+                    let cy = cursorCenterY + staggerY
+                    let rect = CGRect(x: cx - w * 0.5, y: cy - h * 0.5, width: w, height: h)
+
+                    let angle = isProminentHeroRow ? (isPinboard ? -0.010 : -0.026) : angles[photoIdx % angles.count]
+                    let tapeTilt: CGFloat = (photoIdx.isMultiple(of: 2) ? -0.04 : 0.04)
+                    cards.append(ScrapbookCard(
+                        photoIndex: photoIdx,
+                        rect: rect,
+                        center: CGPoint(x: cx, y: cy),
+                        angle: angle,
+                        tapeTilt: tapeTilt,
+                        tapeCornerStyle: photoIdx % 3
+                    ))
+                }
+
+                if rIdx + 1 < rowHeights.count {
+                    let avgH = (rowHeights[rIdx] + rowHeights[rIdx + 1]) * 0.5
+                    cursorCenterY += avgH * vertStepRatio
+                }
             }
         }
 
@@ -975,7 +1572,7 @@ enum BentoCollageRenderer {
             ctx.restoreGState()
 
             let border = max(5, round(card.rect.width * 0.058))
-            let bottomBorder = round(border * 2.5)
+            let bottomBorder = round(border * 2.55)
             let photoRect = CGRect(
                 x: card.rect.minX + border,
                 y: card.rect.minY + border,
@@ -984,29 +1581,52 @@ enum BentoCollageRenderer {
             )
             drawClippedImage(image: image, in: photoRect, cornerRadius: 1, saliency: saliency, crop: crop, colorSpace: colorSpace, ctx: ctx)
 
-            // Organisches Washi-Tape (oben mittig oder leicht schräg)
-            let tapeW = card.rect.width * 0.30
-            let tapeH = max(7, border * 1.1)
-            let tapeOffsetX: CGFloat = card.tapeCornerStyle == 1 ? -card.rect.width * 0.06 : (card.tapeCornerStyle == 2 ? card.rect.width * 0.06 : 0)
-            let tapeRect = CGRect(
-                x: card.center.x + tapeOffsetX - tapeW * 0.5,
-                y: card.rect.minY - tapeH * 0.36,
-                width: tapeW,
-                height: tapeH
-            )
-            ctx.saveGState()
-            ctx.translateBy(x: tapeRect.midX, y: tapeRect.midY)
-            ctx.rotate(by: card.tapeTilt)
-            ctx.translateBy(x: -tapeRect.midX, y: -tapeRect.midY)
-            ctx.setFillColor(CGColor(colorSpace: colorSpace, components: [palette.accent.r, palette.accent.g, palette.accent.b, 0.44])!)
-            ctx.fill(tapeRect)
-            ctx.restoreGState()
+            // Dezente Polaroid-Handschrift / Notiz auf dem breiten unteren Rand
+            if let photo {
+                let city = photo.city?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let stamp = photo.quartzDateStampText ?? ""
+                let note = [city, stamp].filter { !$0.isEmpty }.joined(separator: "  ")
+                if !note.isEmpty && card.rect.width >= 95 {
+                    let noteFont = fittedFont(name: "Menlo-Regular", text: note, preferredSize: max(7, round(bottomBorder * 0.42)), minSize: 6.5, maxWidth: photoRect.width)
+                    let ink = CGColor(colorSpace: colorSpace, components: [0.24, 0.23, 0.22, 0.78])!
+                    let noteLine = makeLine(text: note, font: noteFont, color: ink)
+                    let nw = CGFloat(CTLineGetTypographicBounds(noteLine, nil, nil, nil))
+                    let noteY = photoRect.maxY + (bottomBorder + CTFontGetAscent(noteFont)) * 0.5
+                    drawTextLine(noteLine, at: CGPoint(x: photoRect.midX - nw * 0.5, y: noteY), in: ctx)
+                }
+            }
+
+            if isPinboard {
+                // Klassische dunkle Fotoecken an den 4 Ecken des Bildes statt Washi-Tape
+                let cornerSize = max(5, round(border * 1.15))
+                ctx.setFillColor(CGColor(colorSpace: colorSpace, components: [0.12, 0.12, 0.14, 0.86])!)
+                drawPhotoCorner(at: CGPoint(x: photoRect.minX, y: photoRect.minY), dx: cornerSize, dy: cornerSize, in: ctx)
+                drawPhotoCorner(at: CGPoint(x: photoRect.maxX, y: photoRect.minY), dx: -cornerSize, dy: cornerSize, in: ctx)
+                drawPhotoCorner(at: CGPoint(x: photoRect.minX, y: photoRect.maxY), dx: cornerSize, dy: -cornerSize, in: ctx)
+                drawPhotoCorner(at: CGPoint(x: photoRect.maxX, y: photoRect.maxY), dx: -cornerSize, dy: -cornerSize, in: ctx)
+            } else {
+                // Organisches Washi-Tape (oben mittig oder leicht schräg)
+                let tapeW = card.rect.width * 0.30
+                let tapeH = max(7, border * 1.1)
+                let tapeOffsetX: CGFloat = card.tapeCornerStyle == 1 ? -card.rect.width * 0.06 : (card.tapeCornerStyle == 2 ? card.rect.width * 0.06 : 0)
+                let tapeRect = CGRect(
+                    x: card.center.x + tapeOffsetX - tapeW * 0.5,
+                    y: card.rect.minY - tapeH * 0.36,
+                    width: tapeW,
+                    height: tapeH
+                )
+                ctx.saveGState()
+                ctx.translateBy(x: tapeRect.midX, y: tapeRect.midY)
+                ctx.rotate(by: card.tapeTilt)
+                ctx.translateBy(x: -tapeRect.midX, y: -tapeRect.midY)
+                ctx.setFillColor(CGColor(colorSpace: colorSpace, components: [palette.accent.r, palette.accent.g, palette.accent.b, 0.44])!)
+                ctx.fill(tapeRect)
+                ctx.restoreGState()
+            }
 
             ctx.restoreGState()
         }
 
-        // `slotRects` & `slotAngles` in exakter Foto-Index-Reihenfolge 0..<count;
-        // `hitTestOrder` in Top-to-Bottom-Z-Order (Hero zuerst, dann sichtbare obere Nebenfotos).
         let sortedCards = cards.sorted { $0.photoIndex < $1.photoIndex }
         let slotRects = sortedCards.map(\.rect)
         let slotAngles = sortedCards.map(\.angle)
@@ -1020,10 +1640,24 @@ enum BentoCollageRenderer {
             slotRects: slotRects,
             slotAngles: slotAngles,
             hitTestOrder: hitTestOrder,
-            variantCount: 2,
+            variantCount: 4,
             appliedVariant: variant
         )
         return (out, layout)
+    }
+
+    private static func drawPhotoCorner(at vertex: CGPoint, dx: CGFloat, dy: CGFloat, in ctx: CGContext) {
+        let p = CGMutablePath()
+        p.move(to: vertex)
+        p.addLine(to: CGPoint(x: vertex.x + dx, y: vertex.y))
+        p.addLine(to: CGPoint(x: vertex.x, y: vertex.y + dy))
+        p.closeSubpath()
+        ctx.addPath(p)
+        ctx.fillPath()
+    }
+
+    private static func colorLuminance(_ rgb: BentoRGB) -> Double {
+        0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
     }
 
     // MARK: - Kachel-, Karten- & Effekt-Helfer
@@ -1091,7 +1725,20 @@ enum BentoCollageRenderer {
             ctx: context
         )
 
-        if theme.drawsHairline {
+        if theme.drawsBrutalistBorder {
+            context.saveGState()
+            context.setStrokeColor(cgColor(palette.title, in: colorSpace))
+            context.setLineWidth(max(2.0, round(minDim * 0.0032)))
+            let borderPath = CGPath(
+                roundedRect: photoRect.insetBy(dx: 1.0, dy: 1.0),
+                cornerWidth: photoCornerRadius,
+                cornerHeight: photoCornerRadius,
+                transform: nil
+            )
+            context.addPath(borderPath)
+            context.strokePath()
+            context.restoreGState()
+        } else if theme.drawsHairline {
             context.saveGState()
             let stroke = CGColor(colorSpace: colorSpace, components: [1.0, 1.0, 1.0, 0.14])!
             context.setStrokeColor(stroke)
@@ -1272,15 +1919,18 @@ enum BentoCollageRenderer {
         let meta = theme.uppercaseMeta ? rawMeta.uppercased() : rawMeta
 
         let minDim = min(canvasSize.width, canvasSize.height)
-        let baseTitleSize = max(16, round(minDim * 0.036))
+        let titleFactor: CGFloat = theme.headerStyle == .editorialLarge ? 0.044 : 0.036
+        let baseTitleSize = max(16, round(minDim * titleFactor))
         let baseMetaSize = max(10, round(minDim * 0.017))
 
-        if theme.drawsEditorialRule {
+        if theme.drawsEditorialRule || theme.drawsBrutalistBorder {
             context.saveGState()
             let ruleY: CGFloat = (theme.headerPosition == .top) ? headerRect.maxY - 1 : headerRect.minY + 1
-            let ruleColor = BentoRGB(r: palette.meta.r, g: palette.meta.g, b: palette.meta.b, a: 0.25)
+            let ruleColor = theme.drawsBrutalistBorder
+                ? palette.title
+                : BentoRGB(r: palette.meta.r, g: palette.meta.g, b: palette.meta.b, a: 0.25)
             context.setStrokeColor(cgColor(ruleColor, in: colorSpace))
-            context.setLineWidth(max(1.0, round(minDim * 0.0012)))
+            context.setLineWidth(max(theme.drawsBrutalistBorder ? 2.0 : 1.0, round(minDim * (theme.drawsBrutalistBorder ? 0.0028 : 0.0012))))
             context.beginPath()
             context.move(to: CGPoint(x: headerRect.minX, y: ruleY))
             context.addLine(to: CGPoint(x: headerRect.maxX, y: ruleY))
@@ -1310,6 +1960,20 @@ enum BentoCollageRenderer {
         )
         let metaHeight: CGFloat = metaFont.map { CTFontGetSize($0) * 1.25 } ?? 0
 
+        // Split-Header: Titel links & Meta rechts auf derselben Grundlinie, sofern genug Platz ist
+        if theme.headerStyle == .split, let titleFont, let metaFont, !title.isEmpty, !meta.isEmpty {
+            let tLine = makeLine(text: title, font: titleFont, color: titleColor)
+            let mLine = makeLine(text: meta, font: metaFont, color: metaColor)
+            let tw = CGFloat(CTLineGetTypographicBounds(tLine, nil, nil, nil))
+            let mw = CGFloat(CTLineGetTypographicBounds(mLine, nil, nil, nil))
+            if tw + mw + round(minDim * 0.04) <= headerRect.width {
+                let baselineY = headerRect.midY + (CTFontGetAscent(titleFont) - CTFontGetDescent(titleFont)) * 0.45
+                drawTextLine(tLine, at: CGPoint(x: headerRect.minX, y: baselineY), in: context)
+                drawTextLine(mLine, at: CGPoint(x: headerRect.maxX - mw, y: baselineY), in: context)
+                return
+            }
+        }
+
         let lineGap: CGFloat = (!title.isEmpty && !meta.isEmpty) ? max(4, round(minDim * 0.007)) : 0
         let totalBlockHeight = titleHeight + lineGap + metaHeight
         let startY = headerRect.minY + max(0, (headerRect.height - totalBlockHeight) / 2.0)
@@ -1318,14 +1982,23 @@ enum BentoCollageRenderer {
 
         if let titleFont, !title.isEmpty {
             let line = makeLine(text: title, font: titleFont, color: titleColor)
+            let tw = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            let tx: CGFloat = theme.headerStyle == .centered
+                ? max(headerRect.minX, headerRect.midX - tw * 0.5)
+                : headerRect.minX
             let baselineY = cursorY + CTFontGetAscent(titleFont)
-            drawTextLine(line, at: CGPoint(x: headerRect.minX, y: baselineY), in: context)
+            drawTextLine(line, at: CGPoint(x: tx, y: baselineY), in: context)
             cursorY += titleHeight + lineGap
         }
 
         if let metaFont, !meta.isEmpty {
-            var metaX = headerRect.minX
-            if theme.drawsAccentDot {
+            let line = makeLine(text: meta, font: metaFont, color: metaColor)
+            let mw = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            var metaX: CGFloat = theme.headerStyle == .centered
+                ? max(headerRect.minX, headerRect.midX - mw * 0.5)
+                : headerRect.minX
+
+            if theme.drawsAccentDot && theme.headerStyle != .centered {
                 let dotSize = max(5, round(CTFontGetSize(metaFont) * 0.45))
                 let dotY = cursorY + (metaHeight - dotSize) / 2.0
                 context.saveGState()
@@ -1334,7 +2007,6 @@ enum BentoCollageRenderer {
                 context.restoreGState()
                 metaX += dotSize + max(6, round(dotSize * 0.9))
             }
-            let line = makeLine(text: meta, font: metaFont, color: metaColor)
             let baselineY = cursorY + CTFontGetAscent(metaFont)
             drawTextLine(line, at: CGPoint(x: metaX, y: baselineY), in: context)
         }

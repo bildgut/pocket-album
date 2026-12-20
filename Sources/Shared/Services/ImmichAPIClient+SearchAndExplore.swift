@@ -27,7 +27,8 @@ extension ImmichAPIClient {
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard statusCode == 200 else {
             if statusCode == 400 {
-                AppLogger.api.error("smartSearch abgelehnt: \(String(decoding: data, as: UTF8.self), privacy: .public)")
+                let detail = ImmichValidationError.parse(from: data) ?? String(decoding: data, as: UTF8.self)
+                AppLogger.api.error("smartSearch abgelehnt: \(detail, privacy: .public)")
             }
             throw APIError.httpError(statusCode)
         }
@@ -73,7 +74,8 @@ extension ImmichAPIClient {
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
             if statusCode == 400 {
-                AppLogger.api.error("searchAssets(query:) abgelehnt: \(String(decoding: data, as: UTF8.self), privacy: .public)")
+                let detail = ImmichValidationError.parse(from: data) ?? String(decoding: data, as: UTF8.self)
+                AppLogger.api.error("searchAssets(query:) abgelehnt: \(detail, privacy: .public)")
             }
             throw APIError.httpError(statusCode)
         }
@@ -261,14 +263,14 @@ extension ImmichAPIClient {
     ///
     /// Zuerst `GET /api/users/me`; das verlangt aber `user.read`, und die Schlüssel,
     /// die das iOS-Onboarding anlegt, haben dieses Recht nicht. Dann die eigenen Alben
-    /// (`shared=false` liefert nur Alben, die dem Konto gehören, `album.read` hat
+    /// (`isOwned=true` liefert nur Alben, die dem Konto gehören, `album.read` hat
     /// jeder Schlüssel dieser App) — deren `owner.id` ist das Konto. Wer weder das
     /// eine darf noch ein eigenes Album hat, bekommt `nil`: lieber keine Aussage als
     /// eine geratene, an der ein Löschen hängt.
     func kontoKennung() async -> String? {
         if let id = try? await getMyUserId() { return id }
         var components = URLComponents(url: baseURL.appending(path: "api/albums"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "shared", value: "false")]
+        components.queryItems = [URLQueryItem(name: "isOwned", value: "true")]
         guard let (data, response) = try? await performData(for: makeRequest(url: components.url!), retryClass: .freely),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let alben = try? jsonDecoder.decode([Album].self, from: data) else { return nil }
@@ -384,7 +386,11 @@ extension ImmichAPIClient {
 
         let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
+            if statusCode == 400, let detail = ImmichValidationError.parse(from: data) {
+                AppLogger.api.error("updatePerson(\(id)) abgelehnt: \(detail, privacy: .public)")
+            }
+            throw APIError.httpError(statusCode)
         }
         return try? jsonDecoder.decode(Person.self, from: data)
     }

@@ -392,7 +392,7 @@ private actor MessagesImmichClient {
     private func fetchAlbumsRequest(baseURL: URL, sharedOnly: Bool) async throws -> [MessagesAlbum] {
         var url = baseURL.appending(path: "api/albums")
         if sharedOnly, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            components.queryItems = [URLQueryItem(name: "shared", value: "true")]
+            components.queryItems = [URLQueryItem(name: "isShared", value: "true")]
             if let built = components.url { url = built }
         }
         var request = URLRequest(url: url)

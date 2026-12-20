@@ -8,8 +8,13 @@ struct OnboardingSeiteFinden: View {
     @Environment(\.accessibilityReduceMotion) private var ruhig
     @State private var stufe = 0
 
-    // Beispielwerte der Animation, keine Daten — bewusst nicht übersetzt.
-    private let chips = ["Italy", "2019", "Anna", "Rome", "Tom"]
+    private let chips = [
+        String(localized: "Italy"),
+        "2019",
+        "Anna",
+        String(localized: "Rome"),
+        "Tom"
+    ]
     private let zaehler = [2841, 612, 94, 23]
     /// Ab welcher Stufe eine Kachel verschwindet (99 = bleibt).
     private let wegAb = [99, 1, 2, 99, 1, 3, 99, 1, 2, 3, 99, 2]

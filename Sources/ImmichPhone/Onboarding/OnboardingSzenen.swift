@@ -1,11 +1,21 @@
 import SwiftUI
+import UIKit
 
-/// Gezeichnete Szenen statt Fotos: Beim ersten Start gibt es noch keine eigenen,
-/// und mitgelieferte Fotos brächten Lizenzfragen und Speicher mit.
-enum OnboardingSzene: CaseIterable {
+/// Kuratierte Beispielfotos für die Einführung (plus gezeichnete Vektor-Szenen als Rückfall),
+/// damit beim ersten Start bereits vor der Server-Anbindung echte Albumstimmung entsteht.
+enum OnboardingSzene: String, CaseIterable {
     case sonnenuntergang, berge, portraet, stadt, strand, wald
 
-    /// Himmel oben/unten je Farbstellung.
+    /// Asset-Name im Hauptbundle; für wiederkehrende Motive im Raster gibt es
+    /// eine zweite Aufnahme („-alt"), damit sich Nachbarkacheln nicht doppeln.
+    func assetName(stellung: Int) -> String {
+        if stellung > 0, self == .berge || self == .sonnenuntergang || self == .portraet {
+            return "OnboardingScene-\(rawValue)-alt"
+        }
+        return "OnboardingScene-\(rawValue)"
+    }
+
+    /// Himmel oben/unten je Farbstellung (Vektor-Rückfall).
     func himmel(_ stellung: Int) -> [Color] {
         // Farbstellungen aus der Markenpalette (Koralle, Pfirsich, Sonne, Türkis,
         // Jeans) — Einführung und App-Symbol sollen wie aus einem Guss wirken.
@@ -33,9 +43,18 @@ struct OnboardingSzenenKachel: View {
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            ZStack {
-                LinearGradient(colors: szene.himmel(stellung), startPoint: .top, endPoint: .bottom)
-                motiv(w: w, h: h)
+            if let uiImage = UIImage(named: szene.assetName(stellung: stellung)) {
+                let leichtHineinzoomen = stellung > 0 && szene != .berge && szene != .sonnenuntergang && szene != .portraet
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+                    .scaleEffect(leichtHineinzoomen ? 1.16 : 1.0)
+                    .frame(width: w, height: h)
+            } else {
+                ZStack {
+                    LinearGradient(colors: szene.himmel(stellung), startPoint: .top, endPoint: .bottom)
+                    motiv(w: w, h: h)
+                }
             }
         }
         .clipped()

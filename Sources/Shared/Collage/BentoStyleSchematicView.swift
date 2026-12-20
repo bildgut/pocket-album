@@ -3,7 +3,7 @@ import SwiftUI
 extension BentoDesignStyle {
     /// Stile für mehrere Fotos (Collagen & Serien).
     static var collageStyles: [BentoDesignStyle] {
-        [.bento, .scrapbook, .contactSheet, .cinemaStrip, .carousel]
+        [.bento, .lookbook, .overlayCard, .halfFrame, .scrapbook, .contactSheet, .cinemaStrip, .carousel]
     }
 
     /// Stile mit Fokus auf das Hero-Foto (funktioniert mit 1 Foto oder zum Durchschalten aus 2–9 Fotos).
@@ -20,9 +20,12 @@ extension BentoDesignStyle {
         case .colorSwatch: return "Palette"
         case .analog35mm: return "35mm"
         case .analog120: return "120"
+        case .halfFrame: return "Half-Frame"
         case .contactSheet: return "Kontakt"
         case .cinemaStrip: return "Kino"
-        case .scrapbook: return "Polaroid"
+        case .lookbook: return "Lookbook"
+        case .overlayCard: return "PiP"
+        case .scrapbook: return "Sofortbild"
         case .carousel: return "Carousel"
         }
     }
@@ -45,19 +48,19 @@ struct BentoStyleSchematicView: View {
             let framePath = Path(roundedRect: frameRect, cornerRadius: 5)
 
             let bgColor: Color = switch style {
-            case .analog35mm, .analog120, .contactSheet, .cinemaStrip:
+            case .analog35mm, .analog120, .halfFrame, .contactSheet, .cinemaStrip:
                 Color(white: 0.14)
             default:
                 isSelected ? accentColor.opacity(0.14) : Color.primary.opacity(0.06)
             }
             let blockFill: Color = switch style {
-            case .analog35mm, .analog120, .contactSheet, .cinemaStrip:
+            case .analog35mm, .analog120, .halfFrame, .contactSheet, .cinemaStrip:
                 Color.white.opacity(0.74)
             default:
                 isSelected ? accentColor.opacity(0.88) : Color.primary.opacity(0.36)
             }
             let subtleFill: Color = switch style {
-            case .analog35mm, .analog120, .contactSheet, .cinemaStrip:
+            case .analog35mm, .analog120, .halfFrame, .contactSheet, .cinemaStrip:
                 Color.white.opacity(0.42)
             default:
                 isSelected ? accentColor.opacity(0.55) : Color.primary.opacity(0.20)
@@ -126,6 +129,35 @@ struct BentoStyleSchematicView: View {
                 let notch2 = CGRect(x: 5.5, y: h * 0.60, width: 2, height: 2.4)
                 context.fill(Path(notch1), with: .color(blockFill))
                 context.fill(Path(notch2), with: .color(blockFill))
+
+            case .halfFrame:
+                let halfW = (w - 13) / 2
+                let g1 = CGRect(x: 5, y: 9, width: halfW, height: h - 18)
+                let g2 = CGRect(x: g1.maxX + 3, y: 9, width: halfW, height: h - 18)
+                context.fill(Path(roundedRect: g1, cornerRadius: 1), with: .color(blockFill))
+                context.fill(Path(roundedRect: g2, cornerRadius: 1), with: .color(subtleFill))
+                for col in 0..<5 {
+                    let hx = 6.5 + CGFloat(col) * ((w - 13) / 4.4)
+                    let topH = CGRect(x: hx, y: 4, width: 3.4, height: 3.2)
+                    let botH = CGRect(x: hx, y: h - 7.2, width: 3.4, height: 3.2)
+                    context.fill(Path(roundedRect: topH, cornerRadius: 0.8), with: .color(Color.white.opacity(0.85)))
+                    context.fill(Path(roundedRect: botH, cornerRadius: 0.8), with: .color(Color.white.opacity(0.85)))
+                }
+
+            case .lookbook:
+                let hero = CGRect(x: 5, y: 5, width: w * 0.50, height: h * 0.56)
+                context.fill(Path(roundedRect: hero, cornerRadius: 1.5), with: .color(blockFill))
+                context.fill(Path(CGRect(x: hero.maxX + 3, y: 6, width: w - hero.maxX - 8, height: 2.5)), with: .color(blockFill))
+                context.fill(Path(CGRect(x: hero.maxX + 3, y: 11, width: w - hero.maxX - 11, height: 1.8)), with: .color(subtleFill))
+                let bot = CGRect(x: 5, y: hero.maxY + 2.5, width: w - 10, height: h - hero.maxY - 7.5)
+                context.fill(Path(roundedRect: bot, cornerRadius: 1.5), with: .color(subtleFill))
+
+            case .overlayCard:
+                let bg = CGRect(x: 4, y: 4, width: w - 8, height: h - 8)
+                context.fill(Path(roundedRect: bg, cornerRadius: 2.5), with: .color(subtleFill))
+                let pip = CGRect(x: w * 0.46, y: h * 0.38, width: w * 0.42, height: h * 0.48)
+                context.fill(Path(roundedRect: pip, cornerRadius: 2), with: .color(blockFill))
+                context.stroke(Path(roundedRect: pip, cornerRadius: 2), with: .color(Color.white.opacity(0.85)), lineWidth: 1.1)
 
             case .contactSheet:
                 let cw = (w - 13) / 2

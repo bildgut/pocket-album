@@ -43,7 +43,17 @@ struct PhoneBentoCollageSheet: View {
         case text = "Text"
         case photos = "Fotos"
 
-        var id: String { rawValue }
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .style: return String(localized: "Style")
+            case .look: return String(localized: "Look")
+            case .format: return String(localized: "Format")
+            case .text: return String(localized: "Text")
+            case .photos: return String(localized: "Photos")
+            }
+        }
 
         var symbol: String {
             switch self {
@@ -114,6 +124,9 @@ struct PhoneBentoCollageSheet: View {
 
         let defaults = AppEnvironment.defaults
         let savedStyle = defaults.string(forKey: "bentoStudio.lastStyle").flatMap(BentoDesignStyle.init(rawValue:))
+        let initialStyle: BentoDesignStyle? = (photos.count > 1 && savedStyle?.isSinglePhotoFocus == true)
+            ? .bento
+            : savedStyle
         let savedTheme = defaults.string(forKey: "bentoStudio.lastTheme").flatMap(BentoCollageTheme.init(rawValue:))
         let savedAspect = defaults.string(forKey: "bentoStudio.lastAspect").flatMap(BentoCollageAspect.init(rawValue:))
         let savedStock = defaults.string(forKey: "bentoStudio.lastFilmStock").flatMap(AnalogFilmStock.init(rawValue:))
@@ -121,7 +134,7 @@ struct PhoneBentoCollageSheet: View {
         let vm = BentoCollageViewModel(
             photos: photos,
             albumTitle: albumTitle,
-            initialStyle: savedStyle,
+            initialStyle: initialStyle,
             initialTheme: savedTheme,
             initialAspect: savedAspect,
             initialFilmStock: savedStock,
@@ -154,6 +167,27 @@ struct PhoneBentoCollageSheet: View {
         return DockTab.allCases
     }
 
+    private var portraitTrayHeight: CGFloat? {
+        if isKeyboardEditing { return nil }
+        switch activeTab {
+        case .text:
+            return 216
+        case .look:
+            return viewModel.config.style.isAnalogStyle ? 182 : 156
+        case .style, .format, .photos:
+            return 156
+        }
+    }
+
+    private var showsStageMicroBar: Bool {
+        if isKeyboardEditing { return false }
+        if showUndoToast && viewModel.canUndoRemoval { return true }
+        if cropEditingSlotIndex != nil { return true }
+        if viewModel.selectedSlotForSwap != nil && !viewModel.config.style.isSinglePhotoFocus { return true }
+        if activeTab == .style { return true }
+        return false
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -162,7 +196,9 @@ struct PhoneBentoCollageSheet: View {
                         VStack(spacing: 8) {
                             previewStage
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            stageMicroBar
+                            if showsStageMicroBar {
+                                stageMicroBar
+                            }
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -185,7 +221,7 @@ struct PhoneBentoCollageSheet: View {
                             .padding(.horizontal, 14)
                             .padding(.top, 6)
 
-                        if !isKeyboardEditing {
+                        if showsStageMicroBar {
                             stageMicroBar
                                 .padding(.horizontal, 14)
                         }
@@ -193,8 +229,8 @@ struct PhoneBentoCollageSheet: View {
                         Divider()
 
                         activeToolTray
-                            .frame(height: isKeyboardEditing ? nil : 156)
-                            .frame(maxHeight: isKeyboardEditing ? .infinity : 156)
+                            .frame(height: portraitTrayHeight)
+                            .frame(maxHeight: isKeyboardEditing ? .infinity : portraitTrayHeight)
                             .background(Color(.secondarySystemGroupedBackground))
 
                         if !isKeyboardEditing {
@@ -214,14 +250,14 @@ struct PhoneBentoCollageSheet: View {
                             .font(.body.weight(.semibold))
                             .frame(width: 36, height: 36)
                     }
-                    .accessibilityLabel("Schließen")
+                    .accessibilityLabel(Self.closeLabel)
                 }
 
                 ToolbarItem(placement: .principal) {
                     if viewModel.isLoadingImages {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text("\(viewModel.loadedCount)/\(viewModel.photos.count)")
+                            Text(verbatim: "\(viewModel.loadedCount)/\(viewModel.photos.count)")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
@@ -229,28 +265,31 @@ struct PhoneBentoCollageSheet: View {
                         Button {
                             performUndo()
                         } label: {
-                            Label("Rückgängig", systemImage: "arrow.uturn.backward")
+                            Label(Self.undoLabel, systemImage: "arrow.uturn.backward")
                                 .font(.subheadline.weight(.medium))
                         }
                     } else {
-                        Text(viewModel.photos.count == 1 ? "Foto-Studio" : "Bento & Studio")
+                        Text(viewModel.photos.count == 1 ? Self.singleStudioTitle : Self.multiStudioTitle)
                             .font(.subheadline.weight(.semibold))
                     }
                 }
 
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if viewModel.config.style != .carousel {
+                if viewModel.config.style != .carousel {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Button {
                                 Task { await copyToPasteboard() }
                             } label: {
-                                Label(copiedFeedback ? "Kopiert" : "Bild kopieren", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
+                                Label(
+                                    copiedFeedback ? Self.copiedLabel : Self.copyImageLabel,
+                                    systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
+                                )
                             }
 
                             Button {
                                 Task { await exportToFile() }
                             } label: {
-                                Label("Als Datei sichern…", systemImage: "folder")
+                                Label(Self.saveToFileLabel, systemImage: "folder")
                             }
 
                             Divider()
@@ -258,7 +297,7 @@ struct PhoneBentoCollageSheet: View {
                             Button {
                                 viewModel.resetMetadata()
                             } label: {
-                                Label("Angaben zurücksetzen", systemImage: "arrow.counterclockwise")
+                                Label(Self.resetMetadataLabel, systemImage: "arrow.counterclockwise")
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
@@ -266,9 +305,11 @@ struct PhoneBentoCollageSheet: View {
                                 .frame(width: 36, height: 36)
                         }
                         .disabled(isExporting)
-                        .accessibilityLabel("Weitere Aktionen")
+                        .accessibilityLabel(Self.moreActionsLabel)
                     }
+                }
 
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await shareDesign() }
                     } label: {
@@ -276,22 +317,21 @@ struct PhoneBentoCollageSheet: View {
                             if isExporting {
                                 ProgressView().controlSize(.small).tint(.white)
                             } else {
-                                Text(viewModel.config.style == .carousel ? "\(viewModel.config.carouselSlides) Slides" : "Teilen")
+                                Text(viewModel.config.style == .carousel
+                                     ? Self.slidesCountText(viewModel.config.carouselSlides)
+                                     : Self.shareLabel)
                                     .font(.subheadline.weight(.semibold))
                             }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Self.primaryCTA, in: Capsule())
-                        .foregroundStyle(.white)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderedProminent)
+                    .tint(Self.primaryCTA)
                     .disabled(isExporting)
                 }
 
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Fertig") {
+                    Button(Self.doneLabel) {
                         textFocus = nil
                     }
                     .fontWeight(.semibold)
@@ -336,13 +376,13 @@ struct PhoneBentoCollageSheet: View {
             }
             exportDocument = nil
         }
-        .alert("Fehler", isPresented: Binding(
+        .alert(Self.errorTitle, isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {
-            Button("OK", role: .cancel) {}
+            Button(Self.okLabel, role: .cancel) {}
         } message: {
-            Text(errorMessage ?? "")
+            Text(verbatim: errorMessage ?? "")
         }
     }
 
@@ -477,66 +517,85 @@ struct PhoneBentoCollageSheet: View {
 
     private var stageMicroBar: some View {
         HStack(spacing: 8) {
-            if viewModel.variantCount > 1 {
-                HStack(spacing: 4) {
-                    Text("Variante")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    ForEach(0..<viewModel.variantCount, id: \.self) { idx in
-                        let active = (viewModel.config.layoutVariant % viewModel.variantCount) == idx
-                        Button {
-                            viewModel.config.layoutVariant = idx
-                        } label: {
-                            Text("\(idx + 1)")
-                                .font(.caption.weight(.semibold))
-                                .monospacedDigit()
-                                .frame(minWidth: 32, minHeight: 28)
-                                .background(
-                                    active ? Marke.akzent.opacity(0.20) : Color(.secondarySystemBackground),
-                                    in: RoundedRectangle(cornerRadius: 7)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .stroke(active ? Marke.akzent : Color.primary.opacity(0.10), lineWidth: active ? 1.5 : 1)
-                                )
-                                .foregroundStyle(.primary)
+            if activeTab == .style && cropEditingSlotIndex == nil && viewModel.selectedSlotForSwap == nil {
+                if viewModel.variantCount > 1 {
+                    let names = viewModel.variantNames
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(0..<viewModel.variantCount, id: \.self) { idx in
+                                let active = (viewModel.config.layoutVariant % viewModel.variantCount) == idx
+                                let name = idx < names.count ? names[idx] : "\(idx + 1)"
+                                Button {
+                                    viewModel.config.layoutVariant = idx
+                                } label: {
+                                    Text(verbatim: name)
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 11)
+                                        .frame(minHeight: 32)
+                                        .background(
+                                            active ? Marke.akzent.opacity(0.20) : Color(.secondarySystemFill),
+                                            in: Capsule()
+                                        )
+                                        .overlay(
+                                            Capsule()
+                                                .stroke(active ? Marke.akzent : Color.primary.opacity(0.12), lineWidth: active ? 1.5 : 1)
+                                        )
+                                        .foregroundStyle(.primary)
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(Self.variantAccessibility(idx + 1, total: viewModel.variantCount))
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Variante \(idx + 1) von \(viewModel.variantCount)")
+                        .padding(.vertical, 2)
                     }
+                } else {
+                    Spacer(minLength: 4)
                 }
-            }
 
-            Spacer(minLength: 4)
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        viewModel.shuffleLook()
+                    }
+                } label: {
+                    Image(systemName: "shuffle")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 34, height: 32)
+                        .background(Color(.secondarySystemFill), in: Capsule())
+                        .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Self.shuffleLookLabel)
+            } else {
+                Spacer(minLength: 4)
+            }
 
             if showUndoToast && viewModel.canUndoRemoval {
                 Button {
                     performUndo()
                 } label: {
-                    Label("Foto entfernt · Rückgängig", systemImage: "arrow.uturn.backward")
+                    Label(Self.photoRemovedUndoLabel, systemImage: "arrow.uturn.backward")
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color(.secondarySystemBackground), in: Capsule())
+                        .background(Color(.secondarySystemFill), in: Capsule())
                         .overlay(Capsule().stroke(Marke.akzent, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .transition(.opacity)
             } else if cropEditingSlotIndex != nil {
-                Text("Ziehen & Pinchen für Ausschnitt")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else if viewModel.config.style == .carousel {
-                Text("\(viewModel.config.carouselSlides) Slides (4:5)")
+                Text(Self.cropHintLabel)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else if viewModel.selectedSlotForSwap != nil && !viewModel.config.style.isSinglePhotoFocus {
-                Text("Zweites Foto zum Tauschen antippen")
+                Text(Self.tapSecondPhotoLabel)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(height: 38)
+        .frame(minHeight: 38)
     }
 
     // MARK: - Festes Tool-Tray (Slot-/Crop-Kontext oder aktiver Tab)
@@ -568,10 +627,10 @@ struct PhoneBentoCollageSheet: View {
     private func selectedSlotTray(index: Int) -> some View {
         VStack(spacing: 12) {
             HStack {
-                Text(index == 0 ? "Hero-Foto (★ 1)" : "Foto \(index + 1) gewählt")
+                Text(index == 0 ? Self.heroPhotoLabel : Self.photoSelectedLabel(index + 1))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Button("Fertig") {
+                Button(Self.doneLabel) {
                     viewModel.selectedSlotForSwap = nil
                 }
                 .font(.subheadline.weight(.semibold))
@@ -583,7 +642,7 @@ struct PhoneBentoCollageSheet: View {
                     Button {
                         viewModel.makeHero(index: index)
                     } label: {
-                        Label("Als Hero", systemImage: "star.fill")
+                        Label(Self.makeHeroLabel, systemImage: "star.fill")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(Marke.akzent.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
@@ -595,10 +654,11 @@ struct PhoneBentoCollageSheet: View {
                 Button {
                     enterCropMode(for: index)
                 } label: {
-                    Label("Ausschnitt", systemImage: "crop")
+                    Label(Self.cropLabel, systemImage: "crop")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                        .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.10), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
 
@@ -606,7 +666,7 @@ struct PhoneBentoCollageSheet: View {
                     Button(role: .destructive) {
                         removePhotoWithToast(at: index)
                     } label: {
-                        Label("Entfernen", systemImage: "trash")
+                        Label(Self.removeLabel, systemImage: "trash")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
@@ -623,16 +683,16 @@ struct PhoneBentoCollageSheet: View {
         let current = viewModel.crop(for: photo.id)
         return VStack(spacing: 10) {
             HStack {
-                Text("Ausschnitt · Foto \(index + 1)")
+                Text(Self.cropPhotoLabel(index + 1))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 if !current.isIdentity {
-                    Button("Zurücksetzen") {
+                    Button(Self.resetLabel) {
                         viewModel.resetCrop(for: photo.id)
                     }
                     .font(.caption.weight(.medium))
                 }
-                Button("Fertig") {
+                Button(Self.doneLabel) {
                     cropEditingSlotIndex = nil
                 }
                 .font(.subheadline.weight(.semibold))
@@ -653,7 +713,7 @@ struct PhoneBentoCollageSheet: View {
                 Image(systemName: "plus.magnifyingglass")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(String(format: "%.1f×", current.zoom))
+                Text(verbatim: String(format: "%.1f×", current.zoom))
                     .font(.caption.monospacedDigit())
                     .frame(width: 36, alignment: .trailing)
             }
@@ -666,27 +726,37 @@ struct PhoneBentoCollageSheet: View {
     private var styleTray: some View {
         let isSingle = viewModel.photos.count == 1
         return VStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    if isSingle {
-                        ForEach(BentoDesignStyle.heroStyles) { style in
-                            mobileStyleCard(style)
-                        }
-                        Divider().frame(height: 52).padding(.horizontal, 2)
-                        ForEach([BentoDesignStyle.bento, .carousel]) { style in
-                            mobileStyleCard(style)
-                        }
-                    } else {
-                        ForEach(BentoDesignStyle.collageStyles) { style in
-                            mobileStyleCard(style)
-                        }
-                        Divider().frame(height: 52).padding(.horizontal, 2)
-                        ForEach(BentoDesignStyle.heroStyles) { style in
-                            mobileStyleCard(style)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if isSingle {
+                            ForEach(BentoDesignStyle.heroStyles) { style in
+                                mobileStyleCard(style).id(style)
+                            }
+                            Divider().frame(height: 52).padding(.horizontal, 2)
+                            ForEach([BentoDesignStyle.bento, .carousel]) { style in
+                                mobileStyleCard(style).id(style)
+                            }
+                        } else {
+                            ForEach(BentoDesignStyle.collageStyles) { style in
+                                mobileStyleCard(style).id(style)
+                            }
+                            Divider().frame(height: 52).padding(.horizontal, 2)
+                            ForEach(BentoDesignStyle.heroStyles) { style in
+                                mobileStyleCard(style).id(style)
+                            }
                         }
                     }
+                    .padding(.horizontal, 14)
                 }
-                .padding(.horizontal, 14)
+                .onAppear {
+                    proxy.scrollTo(viewModel.config.style, anchor: .center)
+                }
+                .onChange(of: viewModel.config.style) { _, newStyle in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                        proxy.scrollTo(newStyle, anchor: .center)
+                    }
+                }
             }
 
             styleContextualBar
@@ -715,16 +785,18 @@ struct PhoneBentoCollageSheet: View {
                 Text(style.compactName)
                     .font(.caption2.weight(isSelected ? .bold : .medium))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .foregroundStyle(.primary)
             }
-            .frame(width: 62, height: 64)
+            .padding(.horizontal, 6)
+            .frame(minWidth: 66, minHeight: 66)
             .background(
-                isSelected ? Marke.akzent.opacity(0.18) : Color(.tertiarySystemBackground),
+                isSelected ? Marke.akzent.opacity(0.18) : Color(.secondarySystemFill),
                 in: RoundedRectangle(cornerRadius: 10)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .stroke(isSelected ? Marke.akzent : Color.primary.opacity(0.10), lineWidth: isSelected ? 1.8 : 1)
+                    .stroke(isSelected ? Marke.akzent : Color.primary.opacity(0.12), lineWidth: isSelected ? 1.8 : 1)
             )
         }
         .buttonStyle(.plain)
@@ -744,12 +816,12 @@ struct PhoneBentoCollageSheet: View {
                             .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 36)
                             .background(
-                                active ? Marke.akzent.opacity(0.18) : Color(.tertiarySystemBackground),
+                                active ? Marke.akzent.opacity(0.18) : Color(.secondarySystemFill),
                                 in: RoundedRectangle(cornerRadius: 8)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8)
-                                    .stroke(active ? Marke.akzent : .clear, lineWidth: 1.5)
+                                    .stroke(active ? Marke.akzent : Color.primary.opacity(0.10), lineWidth: active ? 1.5 : 1)
                             )
                     }
                     .buttonStyle(.plain)
@@ -759,32 +831,32 @@ struct PhoneBentoCollageSheet: View {
                     Button {
                         viewModel.config.metadata.showMapTile.toggle()
                     } label: {
-                        Label("Karte", systemImage: viewModel.config.metadata.showMapTile ? "map.fill" : "map")
+                        Label(Self.mapLabel, systemImage: viewModel.config.metadata.showMapTile ? "map.fill" : "map")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 10)
                             .frame(minHeight: 36)
                             .background(
-                                viewModel.config.metadata.showMapTile ? Marke.akzent.opacity(0.18) : Color(.tertiarySystemBackground),
+                                viewModel.config.metadata.showMapTile ? Marke.akzent.opacity(0.18) : Color(.secondarySystemFill),
                                 in: RoundedRectangle(cornerRadius: 8)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8)
-                                    .stroke(viewModel.config.metadata.showMapTile ? Marke.akzent : .clear, lineWidth: 1.5)
+                                    .stroke(viewModel.config.metadata.showMapTile ? Marke.akzent : Color.primary.opacity(0.10), lineWidth: viewModel.config.metadata.showMapTile ? 1.5 : 1)
                             )
                     }
                     .buttonStyle(.plain)
                 }
             }
         } else if viewModel.config.style == .galleryFrame {
-            Toggle("EXIF-Daten (Kamera, Blende, ISO)", isOn: $viewModel.config.metadata.showExif)
+            Toggle(Self.exifToggleLabel, isOn: $viewModel.config.metadata.showExif)
                 .font(.caption.weight(.medium))
                 .frame(minHeight: 36)
         } else if viewModel.config.style == .editorialCover {
-            Toggle("Titel hinter Vordergrund-Motiv (Depth)", isOn: $viewModel.config.metadata.showDepthTitle)
+            Toggle(Self.depthTitleToggleLabel, isOn: $viewModel.config.metadata.showDepthTitle)
                 .font(.caption.weight(.medium))
                 .frame(minHeight: 36)
         } else if viewModel.config.style.isAnalogStyle {
-            Text("\(viewModel.config.filmStock.displayName) · Korn: \(viewModel.config.filmFinish.displayName) — Details unter „Look“")
+            Text(Self.analogHintText(stock: viewModel.config.filmStock.displayName, finish: viewModel.config.filmFinish.displayName))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
@@ -801,108 +873,131 @@ struct PhoneBentoCollageSheet: View {
         if viewModel.config.style.supportsThemeStrip {
             VStack(spacing: 12) {
                 HStack {
-                    Text("Farb-Theme · \(viewModel.config.theme.displayName)")
+                    Text(Self.colorThemeLabel(viewModel.config.theme.displayName))
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                 }
-                HStack(spacing: 12) {
-                    ForEach(BentoCollageTheme.allCases) { theme in
-                        let isSelected = viewModel.config.theme == theme
-                        Button {
-                            viewModel.config.theme = theme
-                        } label: {
-                            ZStack {
-                                if theme == .adaptive {
-                                    Circle()
-                                        .fill(AngularGradient(
-                                            colors: [.orange, .pink, .purple, .blue, .teal, .orange],
-                                            center: .center
-                                        ))
-                                } else {
-                                    Circle()
-                                        .fill(Color(
-                                            red: theme.backgroundRGB.r,
-                                            green: theme.backgroundRGB.g,
-                                            blue: theme.backgroundRGB.b
-                                        ))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(BentoCollageTheme.allCases) { theme in
+                            let isSelected = viewModel.config.theme == theme
+                            Button {
+                                viewModel.config.theme = theme
+                            } label: {
+                                ZStack {
+                                    if theme == .adaptive {
+                                        Circle()
+                                            .fill(AngularGradient(
+                                                colors: [.orange, .pink, .purple, .blue, .teal, .orange],
+                                                center: .center
+                                            ))
+                                    } else if theme == .adaptiveDark {
+                                        Circle()
+                                            .fill(LinearGradient(
+                                                colors: [Color(red: 0.14, green: 0.12, blue: 0.24), Color(red: 0.05, green: 0.06, blue: 0.09)],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            ))
+                                    } else {
+                                        Circle()
+                                            .fill(Color(
+                                                red: theme.backgroundRGB.r,
+                                                green: theme.backgroundRGB.g,
+                                                blue: theme.backgroundRGB.b
+                                            ))
+                                    }
+                                    Circle().stroke(
+                                        theme.drawsBrutalistBorder ? Color.primary.opacity(0.65) : Color.primary.opacity(0.25),
+                                        lineWidth: theme.drawsBrutalistBorder ? 2 : 1
+                                    )
+                                    if theme.isAdaptive && !isSelected {
+                                        Image(systemName: theme == .adaptiveDark ? "moon.stars.fill" : "sparkles")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(.white)
+                                    } else if isSelected {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(theme.isDark || theme.isAdaptive ? .white : .black)
+                                    }
                                 }
-                                Circle().stroke(Color.primary.opacity(0.25), lineWidth: 1)
-                                if theme == .adaptive && !isSelected {
-                                    Image(systemName: "sparkles")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(.white)
-                                } else if isSelected {
-                                    Image(systemName: "checkmark")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(theme.isDark || theme == .adaptive ? .white : .black)
-                                }
+                                .frame(width: 40, height: 40)
+                                .padding(2)
+                                .overlay(Circle().stroke(isSelected ? Marke.akzent : .clear, lineWidth: 2))
                             }
-                            .frame(width: 40, height: 40)
-                            .padding(2)
-                            .overlay(Circle().stroke(isSelected ? Marke.akzent : .clear, lineWidth: 2))
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(theme.displayName)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(theme.displayName)
                     }
-                    Spacer()
+                    .padding(.vertical, 2)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
         } else if viewModel.config.style.isAnalogStyle {
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    ForEach(AnalogFilmStock.allCases) { stock in
-                        let isSelected = viewModel.config.filmStock == stock
-                        Button {
-                            viewModel.config.filmStock = stock
-                        } label: {
-                            Text(stock.displayName)
-                                .font(.caption.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 38)
-                                .background(
-                                    isSelected ? Marke.akzent.opacity(0.18) : Color(.tertiarySystemBackground),
-                                    in: RoundedRectangle(cornerRadius: 10)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .stroke(isSelected ? Marke.akzent : .clear, lineWidth: 1.5)
-                                )
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 10) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(AnalogFilmStock.allCases) { stock in
+                                let isSelected = viewModel.config.filmStock == stock
+                                Button {
+                                    viewModel.config.filmStock = stock
+                                } label: {
+                                    Text(stock.displayName)
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                        .padding(.horizontal, 12)
+                                        .frame(minWidth: 78, minHeight: 38)
+                                        .background(
+                                            isSelected ? Marke.akzent.opacity(0.18) : Color(.secondarySystemFill),
+                                            in: RoundedRectangle(cornerRadius: 10)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10)
+                                                .stroke(isSelected ? Marke.akzent : Color.primary.opacity(0.10), lineWidth: isSelected ? 1.5 : 1)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .buttonStyle(.plain)
+                    }
+                    HStack(spacing: 8) {
+                        ForEach(AnalogFilmFinish.allCases) { finish in
+                            let isSelected = viewModel.config.filmFinish == finish
+                            Button {
+                                viewModel.config.filmFinish = finish
+                            } label: {
+                                Text(Self.grainLabel(finish.displayName))
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .background(
+                                        isSelected ? Marke.akzent.opacity(0.18) : Color(.secondarySystemFill),
+                                        in: RoundedRectangle(cornerRadius: 10)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .stroke(isSelected ? Marke.akzent : Color.primary.opacity(0.10), lineWidth: isSelected ? 1.5 : 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    if viewModel.config.style != .contactSheet {
+                        Toggle(Self.quartzDateLabel, isOn: $viewModel.config.metadata.showDateStamp)
+                            .font(.caption.weight(.medium))
+                            .padding(.top, 2)
                     }
                 }
-                HStack(spacing: 8) {
-                    ForEach(AnalogFilmFinish.allCases) { finish in
-                        let isSelected = viewModel.config.filmFinish == finish
-                        Button {
-                            viewModel.config.filmFinish = finish
-                        } label: {
-                            Text("Korn: \(finish.displayName)")
-                                .font(.caption.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                                .background(
-                                    isSelected ? Marke.akzent.opacity(0.18) : Color(.tertiarySystemBackground),
-                                    in: RoundedRectangle(cornerRadius: 10)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .stroke(isSelected ? Marke.akzent : .clear, lineWidth: 1.5)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                if viewModel.config.style != .contactSheet {
-                    Toggle("Quartz-Datum ('YY MM DD)", isOn: $viewModel.config.metadata.showDateStamp)
-                        .font(.caption.weight(.medium))
-                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .scrollBounceBehavior(.basedOnSize)
         } else {
             VStack(spacing: 10) {
-                Text("Kino-Look: Tiefdunkler 2,39:1-Rahmen — Untertitel kannst du direkt unter „Text“ setzen.")
+                Text(Self.cinemaLookHint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -915,7 +1010,7 @@ struct PhoneBentoCollageSheet: View {
         VStack(spacing: 12) {
             if viewModel.config.style == .carousel {
                 HStack {
-                    Text("Anzahl 4:5-Slides")
+                    Text(Self.carouselCountTitle)
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                 }
@@ -925,21 +1020,21 @@ struct PhoneBentoCollageSheet: View {
                         Button {
                             viewModel.config.carouselSlides = count
                         } label: {
-                            Text("\(count) × 4:5")
+                            Text(verbatim: "\(count) × 4:5")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity, minHeight: 48)
                                 .background(
-                                    isSelected ? Marke.akzent.opacity(0.18) : Color(.tertiarySystemBackground),
+                                    isSelected ? Marke.akzent.opacity(0.18) : Color(.secondarySystemFill),
                                     in: RoundedRectangle(cornerRadius: 12)
                                 )
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(isSelected ? Marke.akzent : .clear, lineWidth: 1.8))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(isSelected ? Marke.akzent : Color.primary.opacity(0.10), lineWidth: isSelected ? 1.8 : 1))
                         }
                         .buttonStyle(.plain)
                     }
                 }
             } else {
                 HStack {
-                    Text("Seitenverhältnis")
+                    Text(Self.aspectTitle)
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                 }
@@ -957,10 +1052,10 @@ struct PhoneBentoCollageSheet: View {
                             }
                             .frame(maxWidth: .infinity, minHeight: 58)
                             .background(
-                                isSelected ? Marke.akzent.opacity(0.18) : Color(.tertiarySystemBackground),
+                                isSelected ? Marke.akzent.opacity(0.18) : Color(.secondarySystemFill),
                                 in: RoundedRectangle(cornerRadius: 12)
                             )
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(isSelected ? Marke.akzent : .clear, lineWidth: 1.8))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(isSelected ? Marke.akzent : Color.primary.opacity(0.10), lineWidth: isSelected ? 1.8 : 1))
                         }
                         .buttonStyle(.plain)
                     }
@@ -975,7 +1070,7 @@ struct PhoneBentoCollageSheet: View {
         ScrollView {
             VStack(spacing: 8) {
                 HStack {
-                    Button(viewModel.isAnyTextVisible ? "Ohne Text" : "Mit Text") {
+                    Button(viewModel.isAnyTextVisible ? Self.withoutTextLabel : Self.withTextLabel) {
                         viewModel.setAllTextVisible(!viewModel.isAnyTextVisible)
                     }
                     .font(.caption.weight(.semibold))
@@ -984,7 +1079,7 @@ struct PhoneBentoCollageSheet: View {
 
                     Spacer()
 
-                    Button("Zurücksetzen") {
+                    Button(Self.resetLabel) {
                         viewModel.resetMetadata()
                     }
                     .font(.caption)
@@ -992,8 +1087,8 @@ struct PhoneBentoCollageSheet: View {
 
                 mobileTextRow(
                     icon: "textformat",
-                    label: "Titel",
-                    placeholder: "Titel (z. B. Sushi-Abend)",
+                    label: Self.titleLabel,
+                    placeholder: Self.titlePlaceholder,
                     text: $viewModel.config.metadata.title,
                     isVisible: $viewModel.config.metadata.showTitle,
                     focus: .title
@@ -1004,8 +1099,8 @@ struct PhoneBentoCollageSheet: View {
                         Image(systemName: "text.quote")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .frame(width: 24)
-                        TextField("Untertitel / Filmzeile", text: $viewModel.config.metadata.subtitle)
+                            .frame(width: 20)
+                        TextField(Self.subtitlePlaceholder, text: $viewModel.config.metadata.subtitle)
                             .textFieldStyle(.roundedBorder)
                             .focused($textFocus, equals: .subtitle)
                     }
@@ -1013,8 +1108,8 @@ struct PhoneBentoCollageSheet: View {
 
                 mobileTextRow(
                     icon: "mappin.and.ellipse",
-                    label: "Ort",
-                    placeholder: "Ort",
+                    label: Self.locationLabel,
+                    placeholder: Self.locationLabel,
                     text: $viewModel.config.metadata.location,
                     isVisible: $viewModel.config.metadata.showLocation,
                     focus: .location
@@ -1022,8 +1117,8 @@ struct PhoneBentoCollageSheet: View {
 
                 mobileTextRow(
                     icon: "calendar",
-                    label: "Datum",
-                    placeholder: "Datum",
+                    label: Self.dateLabel,
+                    placeholder: Self.dateLabel,
                     text: $viewModel.config.metadata.dateText,
                     isVisible: $viewModel.config.metadata.showDate,
                     focus: .date
@@ -1032,6 +1127,7 @@ struct PhoneBentoCollageSheet: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     private func mobileTextRow(
@@ -1063,19 +1159,19 @@ struct PhoneBentoCollageSheet: View {
                     .foregroundStyle(isVisible.wrappedValue ? .primary : .secondary)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(label) ein-/ausblenden")
+            .accessibilityLabel(Self.toggleVisibilityLabel(label))
         }
     }
 
     private var photosTray: some View {
         VStack(spacing: 8) {
             HStack {
-                Text(viewModel.config.style.isSinglePhotoFocus ? "Antippen wählt neues Hero-Foto · Ziehen sortiert" : "Antippen für Optionen · Ziehen zum Sortieren")
+                Text(viewModel.config.style.isSinglePhotoFocus ? Self.singleFocusPhotosHint : Self.multiFocusPhotosHint)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if viewModel.canUndoRemoval {
-                    Button("Rückgängig") {
+                    Button(Self.undoLabel) {
                         performUndo()
                     }
                     .font(.caption.weight(.semibold))
@@ -1097,31 +1193,32 @@ struct PhoneBentoCollageSheet: View {
                                 viewModel.selectedSlotForSwap = (viewModel.selectedSlotForSwap == index) ? nil : index
                             }
                         } label: {
-                            ZStack(alignment: .topLeading) {
-                                if let cg = viewModel.imagesById[photo.id] {
-                                    Image(decorative: cg, scale: 1.0)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                } else {
-                                    Rectangle().fill(Color(.tertiarySystemFill))
+                            Color(.tertiarySystemFill)
+                                .frame(width: 64, height: 64)
+                                .overlay {
+                                    if let cg = viewModel.imagesById[photo.id] {
+                                        Image(decorative: cg, scale: 1.0)
+                                            .resizable()
+                                            .scaledToFill()
+                                    }
                                 }
-
-                                let badge = index == 0 ? "★" : "\(index + 1)"
-                                Text(badge)
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(isSelected ? Self.primaryCTA : Color.black.opacity(0.65), in: Capsule())
-                                    .padding(4)
-                            }
-                            .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .opacity(isDimmed ? 0.56 : 1.0)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .stroke(isDropTarget ? Marke.akzent : (isSelected ? Marke.akzent : .clear), lineWidth: 2.5)
-                            )
+                                .clipped()
+                                .overlay(alignment: .topLeading) {
+                                    let badge = index == 0 ? "★" : "\(index + 1)"
+                                    Text(verbatim: badge)
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(isSelected ? Self.primaryCTA : Color.black.opacity(0.65), in: Capsule())
+                                        .padding(4)
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .opacity(isDimmed ? 0.56 : 1.0)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .stroke(isDropTarget ? Marke.akzent : (isSelected ? Marke.akzent : .clear), lineWidth: 2.5)
+                                )
                         }
                         .buttonStyle(.plain)
                         .draggable(photo.id) {
@@ -1166,7 +1263,7 @@ struct PhoneBentoCollageSheet: View {
                             Image(systemName: tab.symbol)
                                 .font(.system(size: 17, weight: isSelected ? .semibold : .regular))
                             if tab == .photos {
-                                Text("\(viewModel.photos.count)")
+                                Text(verbatim: "\(viewModel.photos.count)")
                                     .font(.system(size: 9, weight: .bold))
                                     .monospacedDigit()
                                     .padding(.horizontal, 4)
@@ -1174,7 +1271,7 @@ struct PhoneBentoCollageSheet: View {
                                     .offset(x: 11, y: -4)
                             }
                         }
-                        Text(tab.rawValue)
+                        Text(tab.title)
                             .font(.caption2.weight(isSelected ? .semibold : .regular))
                     }
                     .frame(maxWidth: .infinity, minHeight: 52)
@@ -1182,7 +1279,7 @@ struct PhoneBentoCollageSheet: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(tab.rawValue)
+                .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
@@ -1293,6 +1390,83 @@ struct PhoneBentoCollageSheet: View {
             return nil
         }
         return BentoCollageRenderer.decodeOrientedCGImage(from: data, maxPixelSize: 1400)
+    }
+
+    // MARK: - Lokalisierte Texte
+
+    private static let closeLabel = String(localized: "Close")
+    private static let undoLabel = String(localized: "Undo")
+    private static let singleStudioTitle = String(localized: "Photo Studio")
+    private static let multiStudioTitle = String(localized: "Bento & Studio")
+    private static let copiedLabel = String(localized: "Copied")
+    private static let copyImageLabel = String(localized: "Copy Image")
+    private static let saveToFileLabel = String(localized: "Save as File…")
+    private static let resetMetadataLabel = String(localized: "Reset Details")
+    private static let moreActionsLabel = String(localized: "More Actions")
+    private static let shareLabel = String(localized: "Share")
+    private static let doneLabel = String(localized: "Done")
+    private static let errorTitle = String(localized: "Something Went Wrong")
+    private static let okLabel = String(localized: "OK")
+    private static let shuffleLookLabel = String(localized: "Shuffle Look")
+    private static let photoRemovedUndoLabel = String(localized: "Photo removed · Undo")
+    private static let cropHintLabel = String(localized: "Drag & pinch to crop")
+    private static let tapSecondPhotoLabel = String(localized: "Tap second photo to swap")
+    private static let heroPhotoLabel = String(localized: "Hero Photo (★ 1)")
+    private static let makeHeroLabel = String(localized: "Make Hero")
+    private static let cropLabel = String(localized: "Crop")
+    private static let removeLabel = String(localized: "Remove")
+    private static let resetLabel = String(localized: "Reset")
+    private static let mapLabel = String(localized: "Map")
+    private static let exifToggleLabel = String(localized: "EXIF Data (Camera, Aperture, ISO)")
+    private static let depthTitleToggleLabel = String(localized: "Title Behind Subject (Depth)")
+    private static let quartzDateLabel = String(localized: "Quartz Date ('YY MM DD)")
+    private static let cinemaLookHint = String(localized: "Cinema Look: Deep dark 2.39:1 frame — set subtitles under Text.")
+    private static let carouselCountTitle = String(localized: "4:5 Slides Count")
+    private static let aspectTitle = String(localized: "Aspect Ratio")
+    private static let withoutTextLabel = String(localized: "Without Text")
+    private static let withTextLabel = String(localized: "With Text")
+    private static let titleLabel = String(localized: "Title")
+    private static let titlePlaceholder = String(localized: "Title (e.g. Sushi Night)")
+    private static let subtitlePlaceholder = String(localized: "Subtitle / Film Line")
+    private static let locationLabel = String(localized: "Location")
+    private static let dateLabel = String(localized: "Date")
+    private static let singleFocusPhotosHint = String(localized: "Tap selects new hero photo · Drag to reorder")
+    private static let multiFocusPhotosHint = String(localized: "Tap for options · Drag to reorder")
+
+    private static func slidesCountText(_ count: Int) -> String {
+        String(localized: "\(count) Slides")
+    }
+
+    private static func carouselSlidesHint(_ count: Int) -> String {
+        String(localized: "\(count) Slides (4:5)")
+    }
+
+    private static func variantAccessibility(_ index: Int, total: Int) -> String {
+        String(localized: "Variant \(index) of \(total)")
+    }
+
+    private static func photoSelectedLabel(_ index: Int) -> String {
+        String(localized: "Photo \(index) selected")
+    }
+
+    private static func cropPhotoLabel(_ index: Int) -> String {
+        String(localized: "Crop · Photo \(index)")
+    }
+
+    private static func analogHintText(stock: String, finish: String) -> String {
+        String(localized: "\(stock) · Grain: \(finish) — details under Look")
+    }
+
+    private static func colorThemeLabel(_ name: String) -> String {
+        String(localized: "Color Theme · \(name)")
+    }
+
+    private static func grainLabel(_ name: String) -> String {
+        String(localized: "Grain: \(name)")
+    }
+
+    private static func toggleVisibilityLabel(_ field: String) -> String {
+        String(localized: "Toggle \(field) visibility")
     }
 }
 

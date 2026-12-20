@@ -20,7 +20,7 @@ struct PhoneChipReihe: View {
                     ProgressView().controlSize(.mini)
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -30,7 +30,7 @@ struct PhoneChipReihe: View {
                         }
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
             }
         }
     }

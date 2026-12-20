@@ -44,4 +44,6 @@ final class InfoBildBefund {
     static let ergebnisOhne = "ohne"
     /// Der Sicherheitsfilter hat die Antwort verweigert.
     static let ergebnisAbgelehnt = "refused"
+    /// Kein Thumbnail/Bild am Server vorhanden (404/410) oder nicht dekodierbar.
+    static let ergebnisFehlt = "missing"
 }

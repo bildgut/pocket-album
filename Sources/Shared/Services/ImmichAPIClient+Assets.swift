@@ -104,7 +104,6 @@ extension ImmichAPIClient {
         }
         return AssetPage(
             items: result.items,
-            total: result.total,
             count: result.count,
             nextPage: hasMore ? String(page + 1) : nil,
             nextCursor: result.nextCursor

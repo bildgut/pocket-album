@@ -86,7 +86,7 @@ struct PhoneFavoritenView: View {
         .navigationBarTitleDisplayMode(.inline)
         .offlineQuelleKnopf(kind: .favoriten, targetId: OfflineQuellenFilter.favoritenTargetId,
                             titel: PhoneOrtsTexts.favoriten)
-        .overlay(alignment: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if !istOffline {
                 PhoneCollageOverlayPill(auswahl: collageAuswahl) {
                     collageAnfrage = PhoneCollageAnfrage(
@@ -96,6 +96,7 @@ struct PhoneFavoritenView: View {
                 }
             }
         }
+        .toolbar(collageAuswahl.istAktiv ? .hidden : .visible, for: .tabBar)
         .animation(.spring(response: 0.28, dampingFraction: 0.85), value: collageAuswahl.istAktiv)
         .fullScreenCover(item: $collageAnfrage) { anfrage in
             PhoneBentoCollageSheet(

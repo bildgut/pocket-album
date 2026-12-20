@@ -18,15 +18,28 @@ struct PhoneOfflineQuelle: Identifiable, Equatable, Sendable {
     let wahl: OfflineWahl?
 
     /// „Letzte Tage“ heißt nach der aktuellen Stufe, nicht nach dem gemerkten
-    /// `displayName` — der stammt vom Anlegen.
+    /// `displayName` — der stammt vom Anlegen; „Favoriten“ folgt der aktuellen Sprache.
     func titel(tage: Int) -> String {
-        kind == .zuletzt ? PhoneZuletztStand.titel(tage: tage) : eintrag.name
+        switch kind {
+        case .zuletzt:
+            return PhoneZuletztStand.titel(tage: tage)
+        case .favoriten:
+            return String(localized: "Favorites")
+        case .album, .smartAlbum, .person:
+            return eintrag.name
+        }
+    }
+
+    /// Effektive Qualitätswahl — Pins ohne explizite Wahl (vor Einführung von
+    /// `OfflineWahl`) laden Originale und bleiben damit konsistent zu ``untertitel``.
+    var effektiveWahl: OfflineWahl {
+        wahl ?? OfflineWahl(fotos: .original, videos: .original, mobilfunk: false)
     }
 
     /// „Preview · 1,5 KB“. Ohne Wahl (vor der Offline-Qualität angelegt) lud der
     /// Lader Originale.
     var untertitel: String {
-        let qualitaet = wahl?.fotos == .vorschau ? String(localized: "Preview") : String(localized: "Original")
+        let qualitaet = effektiveWahl.fotos == .vorschau ? String(localized: "Preview") : String(localized: "Original")
         return "\(qualitaet) · \(eintrag.groesse)"
     }
 

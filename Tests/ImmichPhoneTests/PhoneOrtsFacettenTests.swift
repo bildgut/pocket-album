@@ -69,6 +69,20 @@ struct PhoneOrtsFacettenRechnungTests {
         #expect(PhoneOrtsFacettenRechnung.kandidatenjahre(juengstes: "2016-01-01", aeltestes: "2017-01-01").isEmpty)
     }
 
+    @Test("Einzelne 100%-Facettenreihe ohne Auswahl ist redundant")
+    func redundanteFacettenreihe() {
+        let voll = [PhoneOrtsChip(id: "2025", titel: "2025", anzahl: 33)]
+        #expect(PhoneOrtsFacettenRechnung.istRedundant(chips: voll, ausgewaehlt: [], treffer: 33))
+        #expect(!PhoneOrtsFacettenRechnung.istRedundant(chips: voll, ausgewaehlt: ["2025"], treffer: 33))
+        #expect(!PhoneOrtsFacettenRechnung.istRedundant(chips: voll, ausgewaehlt: [], treffer: 40))
+
+        let mehrere = [
+            PhoneOrtsChip(id: "2025", titel: "2025", anzahl: 20),
+            PhoneOrtsChip(id: "2024", titel: "2024", anzahl: 13),
+        ]
+        #expect(!PhoneOrtsFacettenRechnung.istRedundant(chips: mehrere, ausgewaehlt: [], treffer: 33))
+    }
+
     @Test("Jahres-Chips ohne leere Jahre, absteigend")
     func jahresChips() {
         let chips = PhoneOrtsFacettenRechnung.jahresChips([2017: 2882, 2018: 0, 2023: 3277, 2020: 1])

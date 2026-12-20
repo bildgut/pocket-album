@@ -5,14 +5,18 @@ import SwiftData
 struct PhoneOfflineBlatt: View {
     @State var modell: PhoneOfflineBlattModell
     let apiClient: ImmichAPIClient
+    var entfernen: (() -> Void)? = nil
     let speichern: (OfflineWahl) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var zeigtEntfernenFrage = false
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
+                    Text(verbatim: modell.titel)
+                        .font(.headline)
                     zaehlung
                 }
                 Section {
@@ -60,15 +64,22 @@ struct PhoneOfflineBlatt: View {
                         Text(Self.zuWenigPlatzText).foregroundStyle(.red)
                     }
                 }
+                if entfernen != nil {
+                    Section {
+                        Button(Self.entfernenKnopfText, role: .destructive) {
+                            zeigtEntfernenFrage = true
+                        }
+                    }
+                }
             }
-            .navigationTitle(modell.titel)
+            .navigationTitle(Self.speichernText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(Self.abbrechenText) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(Self.speichernText) {
+                    Button(Self.sichernKurzText) {
                         speichern(modell.wahl)
                         dismiss()
                     }
@@ -76,8 +87,20 @@ struct PhoneOfflineBlatt: View {
                 }
             }
             .task { await modell.lade(apiClient: apiClient) }
+            .alert(
+                String(localized: "Remove “\(modell.titel)” from this iPhone?"),
+                isPresented: $zeigtEntfernenFrage
+            ) {
+                Button(Self.abbrechenText, role: .cancel) {}
+                Button(Self.entfernenBestaetigenText, role: .destructive) {
+                    entfernen?()
+                    dismiss()
+                }
+            } message: {
+                Text(Self.entfernenHinweisText)
+            }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
     }
 
     @ViewBuilder
@@ -141,11 +164,16 @@ struct PhoneOfflineBlatt: View {
     private static let zaehltText = String(localized: "Counting…")
     private static let abbrechenText = String(localized: "Cancel")
     private static let speichernText = String(localized: "Keep Offline")
+    private static let sichernKurzText = String(localized: "Save")
+    private static let entfernenKnopfText = String(localized: "Remove from This iPhone")
+    private static let entfernenBestaetigenText = String(localized: "Remove")
+    private static let entfernenHinweisText = String(localized: "The photos stay on the server.")
 }
 
 /// Hängt das Blatt an eine Ansicht — dieselbe Verdrahtung im Albumraster
-/// (Kontextmenü) und im Albumdetail (Knopf im Kopf). Vorgabe ist die zuletzt
-/// getroffene Wahl.
+/// (Kontextmenü) und im Albumdetail (Knopf im Kopf). Vorgabe ist bei bereits
+/// gespeicherten Alben deren bisherige Wahl (inkl. Entfernen-Option), sonst die
+/// zuletzt getroffene Wahl.
 private struct PhoneOfflineBlattAnbindung: ViewModifier {
     @Binding var album: Album?
     let offline: PhoneOfflineModel
@@ -156,13 +184,23 @@ private struct PhoneOfflineBlattAnbindung: ViewModifier {
     func body(content: Content) -> some View {
         content.sheet(item: $album) { album in
             if let apiClient = connection.apiClient {
+                let pinId = OfflinePin.pinId(kind: .album, targetId: album.id)
+                let speicher = OfflineWahlSpeicher()
+                let istOfflineGespeichert = offline.badge(for: album.id) != .cloud
+                let startWahl = speicher.wahl(fuer: pinId)
+                    ?? (istOfflineGespeichert
+                        ? OfflineWahl(fotos: .original, videos: .original, mobilfunk: false)
+                        : speicher.letzte)
                 PhoneOfflineBlatt(
                     modell: PhoneOfflineBlattModell(
                         album: album,
-                        wahl: OfflineWahlSpeicher().letzte,
+                        wahl: startWahl,
                         freierPlatz: PhoneOfflineBlattModell.freierPlatz()
                     ),
-                    apiClient: apiClient
+                    apiClient: apiClient,
+                    entfernen: istOfflineGespeichert ? {
+                        offline.gibFrei(album: album, context: modelContext, apiClient: apiClient)
+                    } : nil
                 ) { wahl in
                     offline.nimmOffline(album: album, wahl: wahl, context: modelContext, apiClient: apiClient)
                 }

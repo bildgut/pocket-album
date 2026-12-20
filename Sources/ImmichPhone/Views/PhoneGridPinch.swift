@@ -38,6 +38,15 @@ final class PhoneGridPinchModel {
         transition?.scale ?? boundaryScale
     }
 
+    var displayColumns: Int {
+        PhoneRasterSpalten.effectiveColumns(
+            baseColumns: columns,
+            viewportWidth: gridWidth,
+            viewportHeight: gridHeight,
+            isPad: isPad
+        )
+    }
+
     init(
         isPad: Bool? = nil,
         defaults: UserDefaults = AppEnvironment.defaults,

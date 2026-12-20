@@ -108,11 +108,37 @@ private struct PhoneGridTileEnvWrapper: View {
     }
 }
 
+/// Zeitplan für automatische Wiederholungen, wenn ein frisch hochgeladenes Asset
+/// auf dem Server noch sein Thumbnail/Preview erzeugt (~0,5–4 s).
+enum PhoneThumbnailWiederholung {
+    /// Begrenzt auf 3 Versuche (~12 s gesamt), damit dauerhaft defekte Assets
+    /// keine Endlosschleife auslösen.
+    static let verzoegerungen: [Duration] = [
+        .milliseconds(1500),
+        .milliseconds(3500),
+        .milliseconds(7000)
+    ]
+
+    static func naechstePause(versuch: Int, zustand: ConnectionState) -> Duration? {
+        guard zustand.isConnected, versuch >= 0, versuch < verzoegerungen.count else {
+            return nil
+        }
+        return verzoegerungen[versuch]
+    }
+}
+
 private struct PhoneGridTileBody: View {
+    private struct WiederholungsSchluessel: Equatable {
+        let assetId: String
+        let versuch: Int
+    }
+
     let eintrag: PhoneAlbumGridEintrag
     let url: URL?
     let pipeline: ImagePipeline
     let connectionState: ConnectionState
+
+    @State private var wiederholungen = 0
 
     var body: some View {
         Color.clear
@@ -124,21 +150,38 @@ private struct PhoneGridTileBody: View {
                             image.resizable().aspectRatio(contentMode: .fill)
                         } else if let fehler = imgState.error {
                             PhoneGridTile.platzhalter
-                                .task(id: eintrag.id) {
-                                    ThumbnailFehlerJournal.melde(
-                                        assetId: eintrag.id,
-                                        fehler: fehler,
+                                .task(id: WiederholungsSchluessel(assetId: eintrag.id, versuch: wiederholungen)) {
+                                    if let pause = PhoneThumbnailWiederholung.naechstePause(
+                                        versuch: wiederholungen,
                                         zustand: connectionState
-                                    )
+                                    ) {
+                                        try? await Task.sleep(for: pause)
+                                        guard !Task.isCancelled else { return }
+                                        pipeline.cache.removeCachedImage(for: ImageRequest(url: url))
+                                        wiederholungen += 1
+                                    } else {
+                                        ThumbnailFehlerJournal.melde(
+                                            assetId: eintrag.id,
+                                            fehler: fehler,
+                                            zustand: connectionState
+                                        )
+                                    }
                                 }
                         } else {
                             PhoneGridTile.platzhalter
                         }
                     }
                     .pipeline(pipeline)
+                    .id(wiederholungen)
                 } else {
                     PhoneGridTile.platzhalter
                 }
+            }
+            .onChange(of: eintrag.id) { _, _ in
+                wiederholungen = 0
+            }
+            .onChange(of: url) { _, _ in
+                wiederholungen = 0
             }
             .clipped()
             .overlay(alignment: .bottomTrailing) {
@@ -146,5 +189,6 @@ private struct PhoneGridTileBody: View {
                     PhoneGridTile.videoAbzeichen(dauer: eintrag.dauerKurz)
                 }
             }
+            .accessibilityElement(children: .ignore)
     }
 }

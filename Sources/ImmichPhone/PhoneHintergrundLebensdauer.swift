@@ -29,6 +29,9 @@ final class PhoneHintergrundLebensdauer {
         },
         abbrechen: @escaping Abbrecher = {
             await OfflineDownloadManager.shared.cancel(grund: "Hintergrundzeit abgelaufen (~30 s nach Sperre/App-Wechsel)")
+            await MainActor.run {
+                PhoneImportFortschritt.shared.abbrechen()
+            }
         }
     ) {
         self.startTask = startTask

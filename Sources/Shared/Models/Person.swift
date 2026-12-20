@@ -45,6 +45,10 @@ struct Person: Codable, Identifiable, Hashable, Sendable {
     let assetCount: Int?
     let faces: [AssetFace]?
 
+    enum CodingKeys: String, CodingKey {
+        case id, name, birthDate, thumbnailPath, isHidden, isFavorite, assetCount, faces
+    }
+
     init(
         id: String,
         name: String,
@@ -63,6 +67,18 @@ struct Person: Codable, Identifiable, Hashable, Sendable {
         self.isFavorite = isFavorite
         self.assetCount = assetCount
         self.faces = faces
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        birthDate = try c.decodeIfPresent(String.self, forKey: .birthDate)
+        thumbnailPath = try c.decodeIfPresent(String.self, forKey: .thumbnailPath)
+        isHidden = try c.decodeIfPresent(Bool.self, forKey: .isHidden)
+        isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite)
+        assetCount = try c.decodeIfPresent(Int.self, forKey: .assetCount)
+        faces = try c.decodeIfPresent([AssetFace].self, forKey: .faces)
     }
 
     var displayName: String {

@@ -104,11 +104,11 @@ struct PhoneRootView: View {
                             albenInhalt(manager: albumManager, client: client)
                         }
                         Tab("Photos", systemImage: "photo.on.rectangle", value: PhoneReiter.fotos) {
-                            PhonePhotoFeedView(feed: photoFeed, apiClient: client)
+                            PhonePhotoFeedView(feed: photoFeed, apiClient: client, alben: albumManager.albums)
                         }
                     } else {
                         Tab("Photos", systemImage: "photo.on.rectangle", value: PhoneReiter.fotos) {
-                            PhonePhotoFeedView(feed: photoFeed, apiClient: client)
+                            PhonePhotoFeedView(feed: photoFeed, apiClient: client, alben: albumManager.albums)
                         }
                         Tab("Albums", systemImage: "square.stack", value: PhoneReiter.alben) {
                             albenInhalt(manager: albumManager, client: client)

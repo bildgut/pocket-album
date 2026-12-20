@@ -487,6 +487,7 @@ private struct PhoneViewerHostModifier: ViewModifier {
     func body(content: Content) -> some View {
         ZStack {
             content
+                .accessibilityHidden(host.activeSession != nil)
             PhoneViewerOverlay(host: host)
         }
         .coordinateSpace(.named(PhoneViewerZoomSources.coordinateSpaceName))
@@ -504,7 +505,10 @@ private struct PhoneViewerOverlay: View {
                 let bounds = proxy.frame(in: .named(PhoneViewerZoomSources.coordinateSpaceName))
                 ZStack {
                     Color.clear
-                    if let session = host.activeSession {
+                    // Nur während der Ein-/Ausflug-Animation aktiv: danach steuert
+                    // `PhoneAssetView` selbst `backdropAlpha`, damit Drag-Down und
+                    // Pinch-Out das Raster darunter wieder sichtbar machen.
+                    if let session = host.activeSession, session.flight != nil {
                         Color.black
                             .opacity(session.isOpen ? 1 : 0)
                     }
@@ -520,6 +524,7 @@ private struct PhoneViewerOverlay: View {
             // und LIVE-Badge sauber unter Statusleiste / Dynamic Island sitzen.
             if let session = host.activeSession {
                 viewerContent(for: session)
+                    .accessibilityAddTraits(session.isOpen ? .isModal : [])
             }
 
             if let session = host.activeSession,

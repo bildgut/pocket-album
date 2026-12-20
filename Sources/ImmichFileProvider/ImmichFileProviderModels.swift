@@ -291,6 +291,10 @@ struct FPPersonDTO: Decodable, Sendable {
     let isFavorite: Bool?
     let isHidden: Bool?
 
+    enum CodingKeys: String, CodingKey {
+        case id, name, assetCount, isFavorite, isHidden
+    }
+
     init(
         id: String,
         name: String,
@@ -303,6 +307,15 @@ struct FPPersonDTO: Decodable, Sendable {
         self.assetCount = assetCount
         self.isFavorite = isFavorite
         self.isHidden = isHidden
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        assetCount = try c.decodeIfPresent(Int.self, forKey: .assetCount)
+        isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite)
+        isHidden = try c.decodeIfPresent(Bool.self, forKey: .isHidden)
     }
 }
 

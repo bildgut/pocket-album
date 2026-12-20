@@ -48,7 +48,7 @@ final class BentoCollageViewModel {
 
     // Gecachte lokale Analyse-Ergebnisse
     @ObservationIgnored private var saliencyById: [String: CGPoint] = [:]
-    @ObservationIgnored private var paletteById: [String: (colors: [BentoRGB], adaptive: BentoAdaptivePalette)] = [:]
+    @ObservationIgnored private var paletteById: [String: (colors: [BentoRGB], adaptive: BentoAdaptivePalette, adaptiveDark: BentoAdaptivePalette)] = [:]
     @ObservationIgnored private var foregroundMaskById: [String: CGImage] = [:]
     @ObservationIgnored private var foregroundMaskAttempted: Set<String> = []
     @ObservationIgnored private var mapSnapshotCache: (key: String, image: CGImage)?
@@ -119,17 +119,43 @@ final class BentoCollageViewModel {
         effectiveStyleVariantCount
     }
 
-    var effectiveStyleVariantCount: Int {
+    var variantNames: [String] {
         switch config.style {
         case .bento:
-            return BentoLayoutEngine.variantCount(for: photos.count)
-        case .galleryFrame, .analog120:
-            return 3
-        case .editorialCover, .colorSwatch, .analog35mm, .contactSheet, .cinemaStrip, .scrapbook:
-            return 2
+            return BentoLayoutEngine.variantNames(
+                for: photos.count,
+                canvasAspect: config.aspect.ratio,
+                heroAspect: photos.first?.aspectRatio
+            )
+        case .galleryFrame:
+            return ["Galerie", "Darkroom", "Ambient Blur"]
+        case .editorialCover:
+            return ["Classic Serif", "Swiss Modern", "Split Cover", "Poster"]
+        case .colorSwatch:
+            return ["Streifen", "Dots", "Farbkarte", "Seitenleiste"]
+        case .analog35mm:
+            return ["Leuchttisch", "Dark Scan", "Vollrahmen"]
+        case .analog120:
+            return ["6×7 Papier", "6×6 Quadrat", "Dark Scan"]
+        case .halfFrame:
+            return ["Half-Frame", "3er-Streifen", "Vertikal"]
+        case .contactSheet:
+            return ["Dunkel · Rot", "Dunkel · Gelb", "Leuchttisch", "Clean Proof"]
+        case .cinemaStrip:
+            return ["Cinemascope", "Storyboard", "2×2 Sequenz"]
+        case .lookbook:
+            return ["Editorial", "Galerie-Spalte", "Fokus + Rand"]
+        case .overlayCard:
+            return ["Ecke Rechts", "Ecke Links", "Doppel-Inset"]
+        case .scrapbook:
+            return ["Tisch", "Fächer", "Kaskade", "Pinboard"]
         case .carousel:
-            return 1
+            return ["Over-the-Seam", "Ausstellung", "Panorama + Grid"]
         }
+    }
+
+    var effectiveStyleVariantCount: Int {
+        max(1, variantNames.count)
     }
 
     func crop(for photoId: String) -> BentoSlotCrop {
@@ -344,6 +370,27 @@ final class BentoCollageViewModel {
         config.layoutVariant = (config.layoutVariant + 1) % total
     }
 
+    /// Würfelt Layout-Variante sowie Theme bzw. Filmstock für schnelle Variation durch.
+    func shuffleLook() {
+        let totalVariants = max(1, effectiveStyleVariantCount)
+        if totalVariants > 1 {
+            let nextVariant = (config.layoutVariant + 1) % totalVariants
+            config.layoutVariant = nextVariant
+        }
+        if config.style.supportsThemeStrip {
+            let themes = BentoCollageTheme.allCases
+            if let idx = themes.firstIndex(of: config.theme), themes.count > 1 {
+                let nextIdx = (idx + 3) % themes.count
+                config.theme = themes[nextIdx]
+            }
+        } else if config.style.isAnalogStyle {
+            let stocks = AnalogFilmStock.allCases
+            if let idx = stocks.firstIndex(of: config.filmStock), stocks.count > 1 {
+                config.filmStock = stocks[(idx + 1) % stocks.count]
+            }
+        }
+    }
+
     func resetMetadata() {
         let fresh = BentoMetadataExtractor.extract(from: photos, albumTitle: albumTitle)
         lastAutoMetadata = fresh
@@ -494,6 +541,7 @@ final class BentoCollageViewModel {
             photos: photos,
             saliencyById: saliencyById,
             adaptivePalette: heroPalette?.adaptive,
+            adaptiveDarkPalette: heroPalette?.adaptiveDark,
             dominantColors: heroPalette?.colors ?? [],
             heroForegroundMask: heroMask,
             mapSnapshot: mapImage,
@@ -519,12 +567,14 @@ final class BentoCollageViewModel {
 
         heroAnalysisTask?.cancel()
         heroAnalysisTask = Task { [weak self] in
-            let computed = await Task.detached(priority: .utility) { () -> (colors: [BentoRGB], adaptive: BentoAdaptivePalette, mask: CGImage?, attemptedMask: Bool) in
+            let computed = await Task.detached(priority: .utility) { () -> (colors: [BentoRGB], adaptive: BentoAdaptivePalette, adaptiveDark: BentoAdaptivePalette, mask: CGImage?, attemptedMask: Bool) in
                 let colors: [BentoRGB]
                 let adaptive: BentoAdaptivePalette
+                let adaptiveDark: BentoAdaptivePalette
                 if needsPalette {
                     colors = BentoVisualAnalyzer.extractPalette(from: heroImage, count: 5)
-                    adaptive = BentoVisualAnalyzer.adaptiveThemePalette(from: heroImage)
+                    adaptive = BentoVisualAnalyzer.adaptiveThemePalette(from: heroImage, forceDark: false)
+                    adaptiveDark = BentoVisualAnalyzer.adaptiveThemePalette(from: heroImage, forceDark: true)
                 } else {
                     colors = []
                     adaptive = BentoAdaptivePalette(
@@ -533,14 +583,20 @@ final class BentoCollageViewModel {
                         meta: BentoCollageTheme.editorial.metaRGB,
                         accent: BentoCollageTheme.editorial.accentRGB
                     )
+                    adaptiveDark = BentoAdaptivePalette(
+                        background: BentoCollageTheme.cinema.backgroundRGB,
+                        title: BentoCollageTheme.cinema.titleRGB,
+                        meta: BentoCollageTheme.cinema.metaRGB,
+                        accent: BentoCollageTheme.cinema.accentRGB
+                    )
                 }
                 let mask = needsMask ? BentoVisualAnalyzer.generateForegroundMask(for: heroImage) : nil
-                return (colors, adaptive, mask, needsMask)
+                return (colors, adaptive, adaptiveDark, mask, needsMask)
             }.value
 
             guard !Task.isCancelled, let self else { return }
             if needsPalette {
-                self.paletteById[heroId] = (computed.colors, computed.adaptive)
+                self.paletteById[heroId] = (computed.colors, computed.adaptive, computed.adaptiveDark)
             }
             if computed.attemptedMask {
                 self.foregroundMaskAttempted.insert(heroId)

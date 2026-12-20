@@ -207,6 +207,23 @@ struct PhoneAlbumGridView: View {
         }
         .buttonStyle(.plain)
         .deferredContextMenu {
+            if connection.keyRechte.darf(KeyRechte.albumUpdate) && !connection.state.isOffline {
+                Button {
+                    Task {
+                        do {
+                            try await albumManager.setPinned(!album.isPinned, for: album.id)
+                        } catch {
+                            AppLogger.ui.error("Failed to toggle album pin: \(error)")
+                        }
+                    }
+                } label: {
+                    if album.isPinned {
+                        Label("Unpin Album", systemImage: "pin.slash")
+                    } else {
+                        Label("Pin Album", systemImage: "pin")
+                    }
+                }
+            }
             Button {
                 guard let apiClient = connection.apiClient else { return }
                 if badge == .cloud {

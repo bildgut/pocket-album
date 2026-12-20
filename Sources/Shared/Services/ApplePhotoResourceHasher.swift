@@ -67,6 +67,7 @@ final class ApplePhotoResourceHasher: @unchecked Sendable {
     /// pro Nebenläufigkeit eine eigene Hasher-Instanz.
     func sha1Hex(
         for resource: PHAssetResource,
+        netzwerkErlaubt: Bool = true,
         fortschritt: (@Sendable (Double) -> Void)? = nil
     ) async -> ApplePhotoHashErgebnis {
         // Erwartete Größe vor dem Lesen holen: Sie ist die zweite, von Photos'
@@ -81,8 +82,8 @@ final class ApplePhotoResourceHasher: @unchecked Sendable {
 
         let optionen = PHAssetResourceRequestOptions()
         // Volle Byte-Prüfung ist die getroffene Entscheidung — iCloud-Downloads
-        // gehören dazu.
-        optionen.isNetworkAccessAllowed = true
+        // gehören dazu, sofern der Aufrufer sie nicht für einen schnellen Vorab-Scan sperrt.
+        optionen.isNetworkAccessAllowed = netzwerkErlaubt
         optionen.progressHandler = fortschritt
 
         return await withCheckedContinuation { (continuation: CheckedContinuation<ApplePhotoHashErgebnis, Never>) in

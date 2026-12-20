@@ -68,6 +68,15 @@ struct PhoneSettingsView: View {
     @AppStorage(PhoneReiterWahl.startReiterSchluessel, store: AppEnvironment.defaults)
     private var startReiterRohwert: String = PhoneReiter.fotos.rawValue
 
+    @AppStorage(PhoneDateScrollerMetrics.showsDateScrollerKey, store: AppEnvironment.defaults)
+    private var showsDateScroller: Bool = true
+
+    @AppStorage(PhoneLivePhotoController.stillDefaultsKey, store: AppEnvironment.defaults)
+    private var livePhotosStill: Bool = false
+
+    @AppStorage(PhoneImportEinstellungen.nurWLANKey, store: AppEnvironment.defaults)
+    private var importNurWLAN = true
+
     private var driveService: PhoneDriveService { PhoneDriveService.shared }
 
     private var status: PhoneServerStatus {
@@ -79,10 +88,10 @@ struct PhoneSettingsView: View {
             List {
                 serverAbschnitt
                 offlineAbschnitt
+                appleImportAbschnitt
                 dateienUndMessagesAbschnitt
                 darstellungAbschnitt
                 orteAbschnitt
-                abmeldeAbschnitt
                 versionAbschnitt
             }
             .navigationTitle("Settings")
@@ -102,29 +111,41 @@ struct PhoneSettingsView: View {
             await aktualisiereDateienStatus()
         }
         .alert(
-            "Ausstehende Uploads entfernen?",
+            String(localized: "Remove pending uploads?"),
             isPresented: $zeigtDateienDeaktivierenWarnung
         ) {
-            Button("Deaktivieren", role: .destructive) {
+            Button(String(localized: "Disable"), role: .destructive) {
                 Task {
                     await driveService.disable()
                     await aktualisiereDateienStatus()
                 }
             }
-            Button("Abbrechen", role: .cancel) {}
+            Button(String(localized: "Cancel"), role: .cancel) {}
         } message: {
-            Text(verbatim: "In der Dateien-App warten noch \(ausstehendeUploadsWarnungAnzahl) Datei(en) auf den Upload. Beim Deaktivieren werden diese aus dem Dateien-Bereich entfernt.")
+            Text(String(localized: "\(ausstehendeUploadsWarnungAnzahl) file(s) in the Files app are still waiting to upload. Disabling will remove them from the Files location."))
         }
         .alert(
-            "Ausstehende Uploads in Dateien",
+            String(localized: "Pending uploads in Files"),
             isPresented: $zeigtAbmeldeUploadWarnung
         ) {
-            Button("Trotzdem fortfahren", role: .destructive) {
+            Button(String(localized: "Continue Anyway"), role: .destructive) {
                 zeigtAbmeldeFrage = true
             }
-            Button("Abbrechen", role: .cancel) {}
+            Button(String(localized: "Cancel"), role: .cancel) {}
         } message: {
-            Text(verbatim: "In der Dateien-App warten noch \(ausstehendeUploadsWarnungAnzahl) Datei(en) auf den Upload. Beim Abmelden werden diese aus dem Dateien-Bereich entfernt.")
+            Text(String(localized: "\(ausstehendeUploadsWarnungAnzahl) file(s) in the Files app are still waiting to upload. Signing out will remove them from the Files location."))
+        }
+        .sheet(isPresented: $zeigtAbmeldeFrage) {
+            PhoneAbmeldeBlatt(
+                serverAdresse: serverAdresse,
+                offlineGroesse: zusammenfassung.gesamtGroesse,
+                offlineAnzahl: quellen.count,
+                abmelden: { auchOriginale in
+                    zeigtAbmeldeFrage = false
+                    Task { await abmelden(auchOriginale: auchOriginale) }
+                },
+                abbrechen: { zeigtAbmeldeFrage = false }
+            )
         }
     }
 
@@ -138,7 +159,7 @@ struct PhoneSettingsView: View {
     /// Bildschirmrand schob. Ein `HStack` mit `Spacer()` legt dieselben zwei Zeilen
     /// ohne diesen Effekt.
     private var serverAbschnitt: some View {
-        Section("Server") {
+        Section {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("Address")
                 Spacer(minLength: 8)
@@ -174,6 +195,26 @@ struct PhoneSettingsView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.trailing)
             }
+
+            Button(role: .destructive) {
+                Task {
+                    let pending = await driveService.filesWaitingInUpload()
+                    if pending > 0 {
+                        ausstehendeUploadsWarnungAnzahl = pending
+                        zeigtAbmeldeUploadWarnung = true
+                    } else {
+                        zeigtAbmeldeFrage = true
+                    }
+                }
+            } label: {
+                Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("Account & Server")
+        } footer: {
+            Text(abmeldeFusszeile)
+                .font(.caption)
         }
     }
 
@@ -207,12 +248,33 @@ struct PhoneSettingsView: View {
         }
     }
 
+    // MARK: - Apple-Fotos-Import
+
+    @ViewBuilder
+    private var appleImportAbschnitt: some View {
+        let gate = ScopeActionGate(rechte: connection.keyRechte)
+        if gate.canUploadAssets {
+            Section {
+                Toggle(
+                    String(localized: "Upload on Wi-Fi only"),
+                    isOn: $importNurWLAN
+                )
+            } header: {
+                Text(String(localized: "Apple Photos Import"))
+            } footer: {
+                Text(String(localized: "Warns before uploading selected Apple Photos over cellular connections."))
+                    .font(.caption)
+            }
+        }
+    }
+
     // MARK: - Dateien-App & iMessage
 
     private var dateienUndMessagesAbschnitt: some View {
-        Section {
+        let gate = ScopeActionGate(rechte: connection.keyRechte)
+        return Section {
             Toggle(
-                "In Dateien-App anzeigen",
+                String(localized: "Show in Files App"),
                 isOn: Binding(
                     get: { driveService.isEnabled },
                     set: { newValue in
@@ -238,11 +300,10 @@ struct PhoneSettingsView: View {
             )
             .disabled(driveService.isBusy)
 
-            let gate = ScopeActionGate(rechte: connection.keyRechte)
             Toggle(
-                "Upload-Ordner in Dateien",
+                String(localized: "Upload folder in Files"),
                 isOn: Binding(
-                    get: { driveService.uploadEnabled },
+                    get: { gate.canUploadAssets && driveService.uploadEnabled },
                     set: { newValue in
                         Task {
                             await driveService.setUploadEnabled(newValue, connection: connection)
@@ -254,9 +315,9 @@ struct PhoneSettingsView: View {
             .disabled(driveService.isBusy || !driveService.isEnabled || !gate.canUploadAssets)
 
             Toggle(
-                "Hochgeladene Ordner als Alben anlegen",
+                String(localized: "Create albums for uploaded folders"),
                 isOn: Binding(
-                    get: { driveService.uploadFoldersAsAlbums },
+                    get: { gate.canCreateUploadAlbum && driveService.uploadFoldersAsAlbums },
                     set: { newValue in
                         Task {
                             await driveService.setUploadFoldersAsAlbums(newValue, connection: connection)
@@ -266,7 +327,7 @@ struct PhoneSettingsView: View {
             )
             .disabled(driveService.isBusy || !driveService.isEnabled || !driveService.uploadEnabled || !gate.canCreateUploadAlbum)
 
-            LabeledContent("Wartende Uploads") {
+            LabeledContent("Pending Uploads") {
                 Text(verbatim: "\(wartendeUploads)")
                     .monospacedDigit()
                     .foregroundStyle(wartendeUploads > 0 ? Color.orange : Color.secondary)
@@ -275,7 +336,7 @@ struct PhoneSettingsView: View {
             Button {
                 Task { await driveService.showInFiles() }
             } label: {
-                Label("In Dateien öffnen", systemImage: "folder")
+                Label("Open in Files", systemImage: "folder")
             }
             .disabled(driveService.isBusy || !driveService.isEnabled)
 
@@ -283,7 +344,7 @@ struct PhoneSettingsView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.circle.fill")
                         .foregroundStyle(.orange)
-                    Text(verbatim: "In der Dateien-App noch deaktiviert: Öffne „Dateien“ → Durchsuchen → Bearbeiten und aktiviere „Immich“.")
+                    Text("Still disabled in the Files app: Open Files → Browse → Edit and enable Pocket Album.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -299,10 +360,15 @@ struct PhoneSettingsView: View {
                 }
             }
         } header: {
-            Text("Dateien-App & iMessage")
+            Text("Files App & iMessage")
         } footer: {
-            Text("Bindet deine Immich-Mediathek samt Upload-Ordner in die iOS-Dateien-App ein und teilt die Anmeldung mit der iMessage-Erweiterung.")
-                .font(.caption)
+            if !gate.canUploadAssets {
+                Text("Integrates your Immich library into the iOS Files app and shares your sign-in with the iMessage extension. Uploads require an API key with upload permission.")
+                    .font(.caption)
+            } else {
+                Text("Integrates your Immich library and upload folder into the iOS Files app and shares your sign-in with the iMessage extension.")
+                    .font(.caption)
+            }
         }
     }
 
@@ -319,8 +385,23 @@ struct PhoneSettingsView: View {
                 Text("Photos").tag(PhoneReiter.fotos.rawValue)
                 Text("Albums").tag(PhoneReiter.alben.rawValue)
             }
+
+            Toggle(
+                String(localized: "Date Scroller"),
+                isOn: $showsDateScroller
+            )
+
+            Toggle(
+                String(localized: "Play Live Photos when swiping"),
+                isOn: Binding(
+                    get: { !livePhotosStill },
+                    set: { livePhotosStill = !$0 }
+                )
+            )
+        } header: {
+            Text("Display")
         } footer: {
-            Text("Sets which tab appears first in the tab bar and opens on launch.")
+            Text("Sets the launch tab, shows the fast date scrollbar in grids, and plays a brief preview for Live Photos.")
                 .font(.caption)
         }
     }
@@ -360,46 +441,6 @@ struct PhoneSettingsView: View {
             return String(localized: "\(laender), the last run was incomplete.")
         }
         return String(localized: "\(laender), loaded \(am.formatted(.relative(presentation: .named))).")
-    }
-
-    // MARK: - Abmelden
-
-    private var abmeldeAbschnitt: some View {
-        Section {
-            Button(role: .destructive) {
-                Task {
-                    let pending = await driveService.filesWaitingInUpload()
-                    if pending > 0 {
-                        ausstehendeUploadsWarnungAnzahl = pending
-                        zeigtAbmeldeUploadWarnung = true
-                    } else {
-                        zeigtAbmeldeFrage = true
-                    }
-                }
-            } label: {
-                Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-            }
-        } footer: {
-            Text(abmeldeFusszeile)
-                .font(.caption)
-        }
-        // Ein Blatt, nicht mehr der `.alert` von vorher — ein `.alert` trägt
-        // keinen Schalter, und die Wahl "auch die geladenen Originale entfernen"
-        // gehört in denselben Schritt wie die Rückfrage. Die Begründung gegen
-        // `confirmationDialog` gilt unverändert: iOS 26 zeigte darin auf dem
-        // iPhone nur die rote Taste und ließ "Abbrechen" weg.
-        .sheet(isPresented: $zeigtAbmeldeFrage) {
-            PhoneAbmeldeBlatt(
-                serverAdresse: serverAdresse,
-                offlineGroesse: zusammenfassung.gesamtGroesse,
-                offlineAnzahl: quellen.count,
-                abmelden: { auchOriginale in
-                    zeigtAbmeldeFrage = false
-                    Task { await abmelden(auchOriginale: auchOriginale) }
-                },
-                abbrechen: { zeigtAbmeldeFrage = false }
-            )
-        }
     }
 
     /// Räumt auf und meldet ab.

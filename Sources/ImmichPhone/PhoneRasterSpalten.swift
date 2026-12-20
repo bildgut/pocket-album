@@ -57,6 +57,23 @@ enum PhoneRasterSpalten {
         return min(max(columns, range.lowerBound), range.upperBound)
     }
 
+    /// Effektive Spaltenzahl für die aktuelle Viewport-Größe: skaliert auf breitem
+    /// iPhone-Querformat (`width > height && width >= 600`) sanft hoch, ohne die
+    /// gespeicherte Hochformat-Wahl zu überschreiben.
+    static func effectiveColumns(
+        baseColumns: Int,
+        viewportWidth: CGFloat,
+        viewportHeight: CGFloat,
+        isPad: Bool
+    ) -> Int {
+        let clampedBase = clampedColumns(baseColumns, isPad: isPad)
+        guard !isPad, viewportWidth > viewportHeight, viewportWidth >= 600, viewportHeight > 0 else {
+            return clampedBase
+        }
+        let scaled = Int((CGFloat(clampedBase) * (viewportWidth / viewportHeight)).rounded())
+        return min(max(clampedBase + 2, scaled), iPhoneRange.upperBound)
+    }
+
     static func savedColumns(
         isPad: Bool,
         defaults: UserDefaults = AppEnvironment.defaults

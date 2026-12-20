@@ -34,6 +34,7 @@ enum BentoCarouselRenderer {
         slideMaxHeight: CGFloat = 680,
         saliencyById: [String: CGPoint] = [:],
         adaptivePalette: BentoAdaptivePalette? = nil,
+        adaptiveDarkPalette: BentoAdaptivePalette? = nil,
         mapSnapshot: CGImage? = nil,
         cropRectProvider: (CGSize, CGSize, CGPoint, BentoSlotCrop) -> CGRect
     ) -> (image: CGImage, layout: BentoLayoutResult)? {
@@ -44,6 +45,7 @@ enum BentoCarouselRenderer {
             slideMaxHeight: slideMaxHeight,
             saliencyById: saliencyById,
             adaptivePalette: adaptivePalette,
+            adaptiveDarkPalette: adaptiveDarkPalette,
             mapSnapshot: mapSnapshot,
             cropRectProvider: cropRectProvider
         ) else {
@@ -72,7 +74,7 @@ enum BentoCarouselRenderer {
         ctx.scaleBy(x: 1.0, y: -1.0)
 
         let slideW = CGFloat(master.slideWidth)
-        let palette = config.theme.resolvedPalette(adaptive: adaptivePalette)
+        let palette = config.theme.resolvedPalette(adaptive: adaptivePalette, adaptiveDark: adaptiveDarkPalette)
         let guideColor = CGColor(colorSpace: colorSpace, components: [palette.accent.r, palette.accent.g, palette.accent.b, 0.88])!
 
         for i in 1..<slides {
@@ -133,10 +135,12 @@ enum BentoCarouselRenderer {
         slideMaxHeight: CGFloat = 1350,
         saliencyById: [String: CGPoint] = [:],
         adaptivePalette: BentoAdaptivePalette? = nil,
+        adaptiveDarkPalette: BentoAdaptivePalette? = nil,
         mapSnapshot: CGImage? = nil,
         cropRectProvider: (CGSize, CGSize, CGPoint, BentoSlotCrop) -> CGRect
     ) -> (image: CGImage, layout: BentoLayoutResult, slideWidth: Int, slideHeight: Int, slideCount: Int)? {
         let slideCount = min(BentoCollageLimits.maxCarouselSlides, max(BentoCollageLimits.minCarouselSlides, config.carouselSlides))
+        let variant = ((config.layoutVariant % 3) + 3) % 3
         let oneSlide = slideSize(slideMaxHeight: slideMaxHeight)
         let slideW = Int(oneSlide.width)
         let slideH = Int(oneSlide.height)
@@ -158,88 +162,136 @@ enum BentoCarouselRenderer {
         ctx.translateBy(x: 0, y: totalSize.height)
         ctx.scaleBy(x: 1.0, y: -1.0)
 
-        let palette = config.theme.resolvedPalette(adaptive: adaptivePalette)
+        let palette = config.theme.resolvedPalette(adaptive: adaptivePalette, adaptiveDark: adaptiveDarkPalette)
+        let canvasRect = CGRect(origin: .zero, size: totalSize)
         ctx.setFillColor(cgColor(palette.background, in: colorSpace))
-        ctx.fill(CGRect(origin: .zero, size: totalSize))
+        ctx.fill(canvasRect)
+        BentoTextureLibrary.drawThemeBackdropTexture(for: config.theme, in: ctx, rect: canvasRect)
 
         let count = max(1, min(BentoCollageLimits.maxPhotos, max(images.count, photos.count)))
         let pad = round(oneSlide.width * 0.065)
+        let cornerR = max(4, round(oneSlide.width * config.theme.tileCornerRadiusRatio))
         var slotRects: [CGRect] = []
 
         if count == 1 {
-            // Panorama Split über Slides 0..<(slideCount-1) + vollständiger EXIF-Reveal auf letztem Slide
-            let splitSlides = max(1, slideCount - 1)
-            let splitWidth = CGFloat(slideW * splitSlides)
-            let panoRect = CGRect(x: 0, y: 0, width: splitWidth, height: CGFloat(slideH))
-            let revealSlideX = CGFloat(slideW * (slideCount - 1))
-            let revealRect = CGRect(
-                x: revealSlideX + pad * 1.1,
-                y: pad * 1.4,
-                width: CGFloat(slideW) - pad * 2.2,
-                height: CGFloat(slideH) - pad * 3.8
-            )
-
             let photo = photos.first
             let image = images.first ?? nil
             let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
             let saliency = photo.flatMap { saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
 
-            drawPhoto(
-                image: image,
-                in: panoRect,
-                cornerRadius: 0,
-                saliency: saliency,
-                crop: crop,
-                cropRectProvider: cropRectProvider,
-                colorSpace: colorSpace,
-                ctx: ctx
-            )
-            slotRects.append(panoRect)
+            if variant == 1 {
+                // Ausstellung: Einzelfoto gerahmt auf Slide 1, Detail-Ausschnitt zentriert dazwischen, EXIF auf letztem Slide
+                let firstRect = CGRect(x: pad * 1.1, y: pad * 1.4, width: CGFloat(slideW) - pad * 2.2, height: CGFloat(slideH) - pad * 3.4)
+                drawPhoto(image: image, in: firstRect, cornerRadius: cornerR, saliency: saliency, crop: crop, cropRectProvider: cropRectProvider, colorSpace: colorSpace, ctx: ctx)
+                slotRects.append(firstRect)
+                drawEditorialHeaderChip(metadata: config.metadata, slideWidth: CGFloat(slideW), slideHeight: CGFloat(slideH), pad: pad, palette: palette, colorSpace: colorSpace, ctx: ctx)
 
-            // Dezenter Cover-Titel & Swipe-Hinweis auf Slide 1
-            drawCoverOverlay(
-                metadata: config.metadata,
-                slideRect: CGRect(x: 0, y: 0, width: CGFloat(slideW), height: CGFloat(slideH)),
-                palette: palette,
-                colorSpace: colorSpace,
-                ctx: ctx
-            )
+                for sIdx in 1..<slideCount {
+                    let sx = CGFloat(slideW * sIdx) + pad * 1.25
+                    let rect = CGRect(x: sx, y: pad * 1.5, width: CGFloat(slideW) - pad * 2.5, height: CGFloat(slideH) - pad * 3.8)
+                    let zoomCrop = sIdx < slideCount - 1
+                        ? BentoSlotCrop(offsetX: crop.offsetX, offsetY: crop.offsetY, zoom: min(2.4, crop.zoom * 1.6))
+                        : crop
+                    drawPhoto(image: image, in: rect, cornerRadius: cornerR, saliency: saliency, crop: zoomCrop, cropRectProvider: cropRectProvider, colorSpace: colorSpace, ctx: ctx)
+                    if sIdx == slideCount - 1 {
+                        drawRevealFooter(photo: photo, metadata: config.metadata, slideX: CGFloat(slideW * sIdx), slideSize: oneSlide, topY: rect.maxY + round(pad * 0.35), pad: pad, palette: palette, colorSpace: colorSpace, ctx: ctx)
+                    }
+                }
+            } else if variant == 2 && slideCount >= 2 {
+                // Detail-Zoom: Slide 1 Vollbild, Slide 2..N-1 Detail-Zoom, letzter Slide EXIF Reveal
+                let coverRect = CGRect(x: 0, y: 0, width: CGFloat(slideW), height: CGFloat(slideH))
+                drawPhoto(image: image, in: coverRect, cornerRadius: 0, saliency: saliency, crop: crop, cropRectProvider: cropRectProvider, colorSpace: colorSpace, ctx: ctx)
+                slotRects.append(coverRect)
+                drawCoverOverlay(metadata: config.metadata, slideRect: coverRect, palette: palette, colorSpace: colorSpace, ctx: ctx)
 
-            // Letzter Slide: EXIF Reveal Card
-            drawPhoto(
-                image: image,
-                in: revealRect,
-                cornerRadius: round(oneSlide.width * 0.014),
-                saliency: saliency,
-                crop: crop,
-                cropRectProvider: cropRectProvider,
-                colorSpace: colorSpace,
-                ctx: ctx
-            )
-            drawRevealFooter(
-                photo: photo,
-                metadata: config.metadata,
-                slideX: revealSlideX,
-                slideSize: oneSlide,
-                topY: revealRect.maxY + round(pad * 0.35),
-                pad: pad,
-                palette: palette,
-                colorSpace: colorSpace,
-                ctx: ctx
-            )
+                for sIdx in 1..<(slideCount - 1) {
+                    let midRect = CGRect(x: CGFloat(slideW * sIdx), y: 0, width: CGFloat(slideW), height: CGFloat(slideH))
+                    let detailCrop = BentoSlotCrop(offsetX: crop.offsetX, offsetY: crop.offsetY, zoom: 1.85)
+                    drawPhoto(image: image, in: midRect, cornerRadius: 0, saliency: saliency, crop: detailCrop, cropRectProvider: cropRectProvider, colorSpace: colorSpace, ctx: ctx)
+                }
+
+                let revealX = CGFloat(slideW * (slideCount - 1))
+                let revealRect = CGRect(x: revealX + pad * 1.1, y: pad * 1.4, width: CGFloat(slideW) - pad * 2.2, height: CGFloat(slideH) - pad * 3.8)
+                drawPhoto(image: image, in: revealRect, cornerRadius: cornerR, saliency: saliency, crop: crop, cropRectProvider: cropRectProvider, colorSpace: colorSpace, ctx: ctx)
+                drawRevealFooter(photo: photo, metadata: config.metadata, slideX: revealX, slideSize: oneSlide, topY: revealRect.maxY + round(pad * 0.35), pad: pad, palette: palette, colorSpace: colorSpace, ctx: ctx)
+            } else {
+                // 0: Panorama Split über Slides 0..<(slideCount-1) + vollständiger EXIF-Reveal auf letztem Slide
+                let splitSlides = max(1, slideCount - 1)
+                let splitWidth = CGFloat(slideW * splitSlides)
+                let panoRect = CGRect(x: 0, y: 0, width: splitWidth, height: CGFloat(slideH))
+                let revealSlideX = CGFloat(slideW * (slideCount - 1))
+                let revealRect = CGRect(
+                    x: revealSlideX + pad * 1.1,
+                    y: pad * 1.4,
+                    width: CGFloat(slideW) - pad * 2.2,
+                    height: CGFloat(slideH) - pad * 3.8
+                )
+
+                drawPhoto(
+                    image: image,
+                    in: panoRect,
+                    cornerRadius: 0,
+                    saliency: saliency,
+                    crop: crop,
+                    cropRectProvider: cropRectProvider,
+                    colorSpace: colorSpace,
+                    ctx: ctx
+                )
+                slotRects.append(panoRect)
+
+                drawCoverOverlay(
+                    metadata: config.metadata,
+                    slideRect: CGRect(x: 0, y: 0, width: CGFloat(slideW), height: CGFloat(slideH)),
+                    palette: palette,
+                    colorSpace: colorSpace,
+                    ctx: ctx
+                )
+
+                drawPhoto(
+                    image: image,
+                    in: revealRect,
+                    cornerRadius: round(oneSlide.width * 0.014),
+                    saliency: saliency,
+                    crop: crop,
+                    cropRectProvider: cropRectProvider,
+                    colorSpace: colorSpace,
+                    ctx: ctx
+                )
+                drawRevealFooter(
+                    photo: photo,
+                    metadata: config.metadata,
+                    slideX: revealSlideX,
+                    slideSize: oneSlide,
+                    topY: revealRect.maxY + round(pad * 0.35),
+                    pad: pad,
+                    palette: palette,
+                    colorSpace: colorSpace,
+                    ctx: ctx
+                )
+            }
         } else {
-            // Multi-Foto Seamless Editorial Spread über alle Slides
-            let normalizedRects = multiPhotoSpreadRects(photoCount: count, slideCount: slideCount)
-            let cornerR = max(4, round(oneSlide.width * config.theme.tileCornerRadiusRatio))
+            // Multi-Foto Spread (0: Over-the-Seam, 1: Ausstellungswand, 2: Panorama-Opener + Grid)
+            let normalizedRects: [CGRect]
+            switch variant {
+            case 1:
+                normalizedRects = galleryWallSpreadRects(photoCount: count, slideCount: slideCount)
+            case 2:
+                normalizedRects = panoramaOpenerSpreadRects(photoCount: count, slideCount: slideCount)
+            default:
+                normalizedRects = multiPhotoSpreadRects(photoCount: count, slideCount: slideCount)
+            }
 
             for idx in 0..<min(count, normalizedRects.count) {
                 let norm = normalizedRects[idx]
-                let rect = CGRect(
-                    x: norm.minX * CGFloat(slideW),
-                    y: pad + norm.minY * (CGFloat(slideH) - 2 * pad),
-                    width: norm.width * CGFloat(slideW),
-                    height: norm.height * (CGFloat(slideH) - 2 * pad)
-                )
+                let useFullBleedHero = (variant == 2 && idx == 0)
+                let rect = useFullBleedHero
+                    ? CGRect(x: norm.minX * CGFloat(slideW), y: 0, width: norm.width * CGFloat(slideW), height: CGFloat(slideH))
+                    : CGRect(
+                        x: norm.minX * CGFloat(slideW),
+                        y: pad + norm.minY * (CGFloat(slideH) - 2 * pad),
+                        width: norm.width * CGFloat(slideW),
+                        height: norm.height * (CGFloat(slideH) - 2 * pad)
+                    )
                 slotRects.append(rect)
 
                 let photo = idx < photos.count ? photos[idx] : nil
@@ -247,7 +299,7 @@ enum BentoCarouselRenderer {
                 let crop = photo.flatMap { config.slotCrops[$0.id] } ?? .identity
                 let saliency = photo.flatMap { saliencyById[$0.id] } ?? CGPoint(x: 0.5, y: 0.5)
 
-                if config.theme.drawsTileShadow {
+                if config.theme.drawsTileShadow && !useFullBleedHero {
                     ctx.saveGState()
                     ctx.setShadow(
                         offset: CGSize(width: 0, height: 4),
@@ -263,7 +315,7 @@ enum BentoCarouselRenderer {
                 drawPhoto(
                     image: image,
                     in: rect,
-                    cornerRadius: cornerR,
+                    cornerRadius: useFullBleedHero ? 0 : cornerR,
                     saliency: saliency,
                     crop: crop,
                     cropRectProvider: cropRectProvider,
@@ -272,16 +324,25 @@ enum BentoCarouselRenderer {
                 )
             }
 
-            // Titelkarte auf Slide 1 links oben + optionale Mini-Karte auf letztem Slide
-            drawEditorialHeaderChip(
-                metadata: config.metadata,
-                slideWidth: CGFloat(slideW),
-                slideHeight: CGFloat(slideH),
-                pad: pad,
-                palette: palette,
-                colorSpace: colorSpace,
-                ctx: ctx
-            )
+            if variant == 2 {
+                drawCoverOverlay(
+                    metadata: config.metadata,
+                    slideRect: CGRect(x: 0, y: 0, width: CGFloat(slideW), height: CGFloat(slideH)),
+                    palette: palette,
+                    colorSpace: colorSpace,
+                    ctx: ctx
+                )
+            } else {
+                drawEditorialHeaderChip(
+                    metadata: config.metadata,
+                    slideWidth: CGFloat(slideW),
+                    slideHeight: CGFloat(slideH),
+                    pad: pad,
+                    palette: palette,
+                    colorSpace: colorSpace,
+                    ctx: ctx
+                )
+            }
 
             if let mapSnapshot, config.metadata.showMapTile {
                 let mapW = CGFloat(slideW) * 0.42
@@ -311,8 +372,8 @@ enum BentoCarouselRenderer {
             gridRect: CGRect(origin: .zero, size: totalSize),
             headerRect: nil,
             slotRects: slotRects,
-            variantCount: 1,
-            appliedVariant: 0
+            variantCount: 3,
+            appliedVariant: variant
         )
         return (masterCG, layout, slideW, slideH, slideCount)
     }
@@ -411,6 +472,45 @@ enum BentoCarouselRenderer {
             }
         }
 
+        return rects
+    }
+
+    private static func galleryWallSpreadRects(photoCount: Int, slideCount: Int) -> [CGRect] {
+        let s = CGFloat(slideCount)
+        let startX: CGFloat = 0.08
+        let usableW = max(0.8, s - startX - 0.08)
+        let gap: CGFloat = 0.08
+        let itemW = (usableW - CGFloat(max(0, photoCount - 1)) * gap) / CGFloat(photoCount)
+        return (0..<photoCount).map { idx in
+            let isHero = (idx == 0)
+            let h: CGFloat = isHero ? 0.64 : (idx.isMultiple(of: 2) ? 0.52 : 0.44)
+            let y: CGFloat = isHero ? 0.24 : (0.56 - h * 0.5)
+            let x = startX + CGFloat(idx) * (itemW + gap)
+            return CGRect(x: x, y: y, width: itemW, height: h)
+        }
+    }
+
+    private static func panoramaOpenerSpreadRects(photoCount: Int, slideCount: Int) -> [CGRect] {
+        let s = CGFloat(slideCount)
+        var rects: [CGRect] = [
+            CGRect(x: 0, y: 0, width: min(s - 0.55, 1.48), height: 1.0)
+        ]
+        let rem = max(0, photoCount - 1)
+        if rem > 0 {
+            let zoneStart: CGFloat = min(s - 0.45, 1.54)
+            let availW = max(0.35, s - zoneStart - 0.08)
+            let cols = max(1, Int(ceil(Double(rem) / 2.0)))
+            let colW = (availW - CGFloat(cols - 1) * 0.05) / CGFloat(cols)
+            for i in 0..<rem {
+                let col = i / 2
+                let row = i % 2
+                let isOnly = (i == rem - 1) && (row == 0)
+                let x = zoneStart + CGFloat(col) * (colW + 0.05)
+                let y: CGFloat = row == 0 ? 0.08 : 0.52
+                let h: CGFloat = isOnly ? 0.84 : 0.40
+                rects.append(CGRect(x: x, y: y, width: max(0.24, colW), height: h))
+            }
+        }
         return rects
     }
 

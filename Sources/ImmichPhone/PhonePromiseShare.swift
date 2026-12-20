@@ -379,8 +379,8 @@ final class PhonePromiseLinkActivity: UIActivity, @unchecked Sendable {
     override var activityTitle: String? {
         if let customTitle { return customTitle }
         return kind == .create
-            ? String(localized: "Immich-Link erstellen…")
-            : String(localized: "Zu Link hinzufügen…")
+            ? String(localized: "Create Immich Link…")
+            : String(localized: "Add to Link…")
     }
 
     override var activityImage: UIImage? {

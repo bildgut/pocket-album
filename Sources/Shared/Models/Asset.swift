@@ -674,7 +674,6 @@ struct AssetSearchResponse: Decodable {
 
 struct AssetPage: Decodable {
     let items: [Asset]?
-    let total: Int?
     let count: Int?
     /// Nur die alte flache Suchform blättert darüber; in der strukturierten Form
     /// (``AssetSearchQuery``) ist es stets `null`.

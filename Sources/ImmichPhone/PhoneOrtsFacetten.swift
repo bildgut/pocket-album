@@ -65,6 +65,15 @@ enum PhoneOrtsFacettenRechnung {
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .map { PhoneOrtsChip(id: $0.key, titel: $0.key, anzahl: $0.value) }
     }
+
+    /// Blendet eine nicht-gewählte Facettenreihe aus, wenn sie nur aus einem einzigen
+    /// Chip besteht, der 100 % der aktuellen Treffer abdeckt (z. B. `Jahre: 2025 (33)` bei 33 Treffern).
+    static func istRedundant(chips: [PhoneOrtsChip], ausgewaehlt: Set<String>, treffer: Int?) -> Bool {
+        guard ausgewaehlt.isEmpty, chips.count == 1, let einziger = chips.first, let treffer, treffer > 0 else {
+            return false
+        }
+        return einziger.anzahl == treffer
+    }
 }
 
 /// Die drei Chip-Reihen des Orte-Reiters und die Trefferzahl der Filterleiste.

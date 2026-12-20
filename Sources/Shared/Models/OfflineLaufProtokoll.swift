@@ -108,7 +108,7 @@ struct OfflineLaufEintrag: Codable, Equatable, Sendable {
             z.append(n)
         }
         if let geraet { z.append("Gerät: \(geraet)") }
-        if let fassungen { z.append("Fassungen: \(fassungen)") }
+        if let fassungen, !fassungen.isEmpty { z.append("Fassungen: \(fassungen)") }
         if let quellen, !quellen.isEmpty { z.append("Quellen: " + quellen.joined(separator: "; ")) }
 
         if let m = messung {

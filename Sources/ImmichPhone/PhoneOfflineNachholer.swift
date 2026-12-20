@@ -18,6 +18,10 @@ struct PhoneOfflineNachholer: ViewModifier {
     @State private var thumbnails = PhoneOfflineThumbnailWaermer()
     @State private var nachholTask: Task<Void, Never>?
 
+    private var transferLaeuft: Bool {
+        OfflineSyncProgress.shared.isActive || PhoneImportFortschritt.shared.istAktiv
+    }
+
     func body(content: Content) -> some View {
         content
             .task(id: connection.apiClient.map(ObjectIdentifier.init)) { stosseAn() }
@@ -40,16 +44,20 @@ struct PhoneOfflineNachholer: ViewModifier {
                 }
                 lebensdauer.phasenWechsel(
                     istHintergrund: neu == .background,
-                    syncLaeuft: OfflineSyncProgress.shared.isActive
+                    syncLaeuft: transferLaeuft
                 )
-                haltBildschirmWach(syncLaeuft: OfflineSyncProgress.shared.isActive, aktiv: neu == .active)
+                haltBildschirmWach(syncLaeuft: transferLaeuft, aktiv: neu == .active)
             }
-            .onChange(of: OfflineSyncProgress.shared.isActive) { _, laeuft in
-                lebensdauer.syncWechsel(syncLaeuft: laeuft)
-                haltBildschirmWach(syncLaeuft: laeuft, aktiv: phase == .active)
-                if !laeuft, !AppEnvironment.isRunningTests {
+            .onChange(of: OfflineSyncProgress.shared.isActive) { _, _ in
+                lebensdauer.syncWechsel(syncLaeuft: transferLaeuft)
+                haltBildschirmWach(syncLaeuft: transferLaeuft, aktiv: phase == .active)
+                if !OfflineSyncProgress.shared.isActive, !AppEnvironment.isRunningTests {
                     thumbnails.waerme(connection: connection, container: container)
                 }
+            }
+            .onChange(of: PhoneImportFortschritt.shared.istAktiv) { _, _ in
+                lebensdauer.syncWechsel(syncLaeuft: transferLaeuft)
+                haltBildschirmWach(syncLaeuft: transferLaeuft, aktiv: phase == .active)
             }
             .onDisappear {
                 nachholTask?.cancel()

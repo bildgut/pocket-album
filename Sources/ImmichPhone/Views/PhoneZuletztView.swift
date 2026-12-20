@@ -133,7 +133,7 @@ struct PhoneZuletztInhalt: View {
                     Button {
                         zeigtSwipe = true
                     } label: {
-                        Label(PhoneSwipeTexts.einstieg, systemImage: "rectangle.stack")
+                        Label(PhoneSwipeTexts.einstieg, systemImage: "rectangle.on.rectangle.angled")
                     }
                 }
             }

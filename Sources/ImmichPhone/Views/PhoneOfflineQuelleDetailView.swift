@@ -16,7 +16,7 @@ struct PhoneOfflineQuelleDetailView: View {
 
     init(quelle: PhoneOfflineQuelle, tage: Int) {
         self.quelle = quelle
-        _wahl = State(initialValue: quelle.wahl ?? PhoneOfflineModel.vorgabeWahl)
+        _wahl = State(initialValue: quelle.effektiveWahl)
         _tage = State(initialValue: tage)
     }
 
@@ -71,8 +71,9 @@ struct PhoneOfflineQuelleDetailView: View {
             guard let apiClient = connection.apiClient else { return }
             PhoneOfflineModel().setzeZuletzt(tage: neu, context: modelContext, apiClient: apiClient)
         }
-        .confirmationDialog(String(localized: "Remove “\(quelle.titel(tage: tage))” from this iPhone?"),
-                            isPresented: $zeigtEntfernen, titleVisibility: .visible) {
+        .alert(String(localized: "Remove “\(quelle.titel(tage: tage))” from this iPhone?"),
+               isPresented: $zeigtEntfernen) {
+            Button(String(localized: "Cancel"), role: .cancel) {}
             Button("Remove", role: .destructive) {
                 guard let apiClient = connection.apiClient else { return }
                 PhoneOfflineModel.hebeAuf(kind: quelle.kind, targetId: quelle.targetId, displayName: quelle.eintrag.name,

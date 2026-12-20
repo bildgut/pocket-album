@@ -91,6 +91,11 @@ struct PhoneAlbumDetailView: View {
     @State private var offlineBlattAlbum: Album?
     @State private var collageAuswahl = PhoneCollageAuswahl()
     @State private var collageAnfrage: PhoneCollageAnfrage?
+    @State private var zeigtQuickPicker = false
+    @State private var zeigtReiseImport = false
+
+    @AppStorage(PhoneDateScrollerMetrics.showsDateScrollerKey, store: AppEnvironment.defaults)
+    private var showsDateScroller = true
 
     private var badge: OfflineBadge { offline.badge(for: album.id) }
 
@@ -128,7 +133,6 @@ struct PhoneAlbumDetailView: View {
         ScrollViewReader { scrollProxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    header
                     if zeigtUnvollstaendig {
                         HStack(spacing: 8) {
                             // Immer eine Variable, nie ein Literal — SwiftUI parst
@@ -141,14 +145,16 @@ struct PhoneAlbumDetailView: View {
                             Button(wartetAufWLAN ? Self.jetztLadenText : Self.erneutText) {
                                 stosseLaufAn(mobilfunkFreigeben: wartetAufWLAN)
                             }
-                                .font(.caption.weight(.semibold))
-                                .buttonStyle(.borderless)
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderless)
                         }
                         .padding(.horizontal, 16)
+                        .padding(.top, 8)
                     }
                     content(for: state)
                 }
             }
+            .scrollIndicators(showsDateScroller && !scrollerSections.isEmpty ? .hidden : .automatic)
             .onScrollGeometryChange(for: PhoneScrollMetrics.self) { geo in
                 PhoneScrollMetrics(
                     offsetY: geo.contentOffset.y + geo.contentInsets.top,
@@ -179,7 +185,7 @@ struct PhoneAlbumDetailView: View {
                     scrollObserver: scrollObserver,
                     sections: scrollerSections,
                     sectionsRevision: scrollerRevision,
-                    columns: pinch.columns,
+                    columns: pinch.displayColumns,
                     headerHeightOverride: 0,
                     flows: true,
                     zoomSources: zoomSources,
@@ -190,8 +196,28 @@ struct PhoneAlbumDetailView: View {
                 )
             }
         }
+        .navigationTitle(PhoneAlbumSections.anzeigename(fuer: album))
         .navigationBarTitleDisplayMode(.inline)
-        .overlay(alignment: .bottom) {
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(PhoneAlbumSections.anzeigename(fuer: album))
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text(assetCountText)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                importButton
+                diashowButton
+                offlineButton
+            }
+        }
+        .toolbar(collageAuswahl.istAktiv ? .hidden : .visible, for: .tabBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             PhoneCollageOverlayPill(auswahl: collageAuswahl) {
                 let inputs = bentoInputs(fuer: collageAuswahl.gewaehlteIds)
                 collageAnfrage = PhoneCollageAnfrage(
@@ -201,6 +227,22 @@ struct PhoneAlbumDetailView: View {
             }
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.85), value: collageAuswahl.istAktiv)
+        .fullScreenCover(isPresented: $zeigtDiashow) {
+            PhoneDiashowView(eintraege: diashowEintraege, albumName: album.albumName)
+        }
+        .modifier(
+            PhoneAlbumImportModifier(
+                zeigtQuickPicker: $zeigtQuickPicker,
+                zeigtReiseImport: $zeigtReiseImport,
+                apiClient: connection.apiClient,
+                album: album,
+                onImportiert: { summary in
+                    if summary.hatAenderungen {
+                        Task { await load() }
+                    }
+                }
+            )
+        )
         .task(id: album.id) {
             await load()
         }
@@ -264,41 +306,6 @@ struct PhoneAlbumDetailView: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                // Immer eine Variable, nie ein Text-Literal — siehe
-                // `PhoneAlbumTile`: ein Literal, das wie eine URL aussieht,
-                // würde SwiftUI als Markdown-Link parsen.
-                //
-                // Über `anzeigename`, damit ein gespiegeltes Smart Album auch
-                // hier ohne `✦` steht. Das Präfix ist eine Marke des
-                // Spiegel-Dienstes (`SmartAlbumMirrorService`), keine
-                // Information für den Leser — und es an einer Stelle zu zeigen
-                // und an der anderen nicht, wäre die schlechteste der drei
-                // Möglichkeiten. Nicht-Smart-Alben gibt die Funktion unverändert
-                // zurück, der Aufruf ist hier also unbedenklich.
-                Text(PhoneAlbumSections.anzeigename(fuer: album))
-                    .font(.title2.weight(.bold))
-                Text(assetCountText).font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-            diashowButton
-            offlineButton
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        // Sitzt am Kopf und nicht am `ScrollView` wie der zweite
-        // Vollbildvorhang (`praesentierterStartindex`): Zwei
-        // `.fullScreenCover` an derselben Ansicht sind eine bekannte Quelle
-        // dafür, dass einer von beiden stumm nicht aufgeht.
-        .fullScreenCover(isPresented: $zeigtDiashow) {
-            // Der Name wird nur gebraucht, wenn ein Zweitbildschirm hängt und
-            // das Telefon zur Fernbedienung wird — siehe `PhoneDiashowRolle`.
-            PhoneDiashowView(eintraege: diashowEintraege, albumName: album.albumName)
-        }
-    }
-
     /// Die Liste, mit der die Diashow startet — genau die, die auch das Raster
     /// zeigt, in derselben Reihenfolge. Videos bleiben darin; sie auszulassen
     /// ist Sache von `PhoneDiashowFolge` (Begründung dort).
@@ -317,10 +324,7 @@ struct PhoneAlbumDetailView: View {
             Button {
                 zeigtDiashow = true
             } label: {
-                Image(systemName: "play.rectangle")
-                    .font(.body.weight(.semibold))
-                    .padding(8)
-                    .background(.thinMaterial, in: Circle())
+                Label(Self.diashowLabel, systemImage: "play.rectangle")
             }
             .accessibilityLabel(Self.diashowLabel)
         }
@@ -362,29 +366,49 @@ struct PhoneAlbumDetailView: View {
         return String(localized: "\(album.assetCount) photos")
     }
 
-    /// Dieselbe Aktion wie das Kontextmenü im Raster
-    /// (`PhoneAlbumGridView.tile(for:)`) — ein no-op ohne `apiClient`, genau
-    /// wie dort.
+    /// Öffnet immer das Blatt „Offline speichern“ — auch wenn das Album schon
+    /// offline liegt, damit Qualität/Mobilfunk geändert oder sicher mit
+    /// Rückfrage entfernt werden können statt versehentlichem 1-Tap-Löschen.
     private var offlineButton: some View {
         Button {
-            guard let apiClient = connection.apiClient else { return }
-            if badge == .cloud {
-                offlineBlattAlbum = album
-            } else {
-                offline.gibFrei(album: album, context: modelContext, apiClient: apiClient)
-            }
+            guard connection.apiClient != nil else { return }
+            offlineBlattAlbum = album
         } label: {
-            Image(systemName: badge.symbolName)
-                .font(.body.weight(.semibold))
-                .padding(8)
-                .background(.thinMaterial, in: Circle())
+            Label(
+                badge.label,
+                systemImage: badge == .cloud ? "arrow.down.circle" : badge.symbolName
+            )
         }
+        .disabled(connection.apiClient == nil)
         .accessibilityLabel(badge.label)
     }
 
     @ViewBuilder
+    private var importButton: some View {
+        let gate = ScopeActionGate(rechte: connection.keyRechte)
+        if gate.canUploadAssets && gate.canAddToAlbum && connection.state.isConnected && connection.apiClient != nil {
+            Menu {
+                Button {
+                    zeigtQuickPicker = true
+                } label: {
+                    Label(String(localized: "Pick Photos…"), systemImage: "photo.on.rectangle.angled")
+                }
+
+                Button {
+                    zeigtReiseImport = true
+                } label: {
+                    Label(String(localized: "New on This iPhone…"), systemImage: "iphone.and.arrow.forward")
+                }
+            } label: {
+                Label(String(localized: "Add from Apple Photos"), systemImage: "plus")
+            }
+            .accessibilityLabel(String(localized: "Add from Apple Photos"))
+        }
+    }
+
+    @ViewBuilder
     private func grid(eintraege: [PhoneAlbumGridEintrag]) -> some View {
-        let columns = PhoneRasterSpalten.gridItems(columns: pinch.columns, spacing: 2)
+        let columns = PhoneRasterSpalten.gridItems(columns: pinch.displayColumns, spacing: 2)
         let apiClient = connection.apiClient
         let pipeline = connection.imagePipeline ?? .shared
         let connState = connection.state
@@ -470,7 +494,7 @@ struct PhoneAlbumDetailView: View {
             }
         }
         .padding(.horizontal, 2)
-        .animation(.smooth(duration: 0.22), value: pinch.columns)
+        .animation(.smooth(duration: 0.22), value: pinch.displayColumns)
         .environment(zoomSources)
     }
 
@@ -607,4 +631,39 @@ struct PhoneAlbumDetailView: View {
 struct PhoneAssetStartIndex: Identifiable {
     let index: Int
     var id: Int { index }
+}
+
+private struct PhoneAlbumImportModifier: ViewModifier {
+    @Binding var zeigtQuickPicker: Bool
+    @Binding var zeigtReiseImport: Bool
+    let apiClient: ImmichAPIClient?
+    let album: Album
+    let onImportiert: @MainActor (PhoneImportZusammenfassung) -> Void
+
+    func body(content: Content) -> some View {
+        if let apiClient {
+            content
+                .phoneQuickImport(
+                    isPresented: $zeigtQuickPicker,
+                    apiClient: apiClient,
+                    targetAlbumId: album.id,
+                    onAbgeschlossen: onImportiert
+                )
+                .sheet(isPresented: $zeigtReiseImport) {
+                    PhoneAppleImportSheet(
+                        apiClient: apiClient,
+                        festesZielAlbum: album,
+                        verfuegbareAlben: [],
+                        kannInAlbumLegen: true,
+                        onWechselZuManuell: {
+                            zeigtReiseImport = false
+                            zeigtQuickPicker = true
+                        },
+                        onImportiert: onImportiert
+                    )
+                }
+        } else {
+            content
+        }
+    }
 }

@@ -129,8 +129,6 @@ extension UploadManager {
                 }
             }
 
-            try writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"deviceAssetId\"\r\n\r\n\(fileName)\r\n")
-            try writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"deviceId\"\r\n\r\nImmichMac\r\n")
             try writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"fileCreatedAt\"\r\n\r\n\(formatter.string(from: createdAt))\r\n")
             try writeString("--\(boundary)\r\nContent-Disposition: form-data; name=\"fileModifiedAt\"\r\n\r\n\(formatter.string(from: modifiedAt))\r\n")
 
@@ -179,6 +177,47 @@ extension UploadManager {
     }
 
     func performUpload(_ item: UploadItem) async throws -> UploadResult {
+        let fileURL = item.fileURL
+        let fileName = item.fileName
+        let livePhotoVideoId = item.livePhotoVideoId
+        let exactCreationDate = await EXIFExtractor.extractCreationDate(from: fileURL)
+
+        let fileAttrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let fileSize = (fileAttrs?[.size] as? NSNumber)?.int64Value ?? 0
+        let createdAt = exactCreationDate ?? fileAttrs?[.creationDate] as? Date ?? Date()
+        let modifiedAt = fileAttrs?[.modificationDate] as? Date ?? Date()
+
+        // Ab 16 MiB zuerst Resumable Upload (RUFH, Immich v4.0.0) versuchen;
+        // bei 404/405/501 nahtlos auf klassisches Multipart zurückfallen.
+        if fileSize >= ResumableUploadClient.defaultThresholdBytes {
+            let formatter = ISO8601DateFormatter()
+            let itemId = item.id
+            let resumableClient = ResumableUploadClient(apiClient: apiClient, session: uploadSession)
+            do {
+                let result = try await resumableClient.uploadFile(
+                    fileURL: fileURL,
+                    fileName: fileName,
+                    fileCreatedAt: formatter.string(from: createdAt),
+                    fileModifiedAt: formatter.string(from: modifiedAt),
+                    livePhotoVideoId: livePhotoVideoId,
+                    onProgress: { [weak self] sent, total in
+                        guard total > 0 else { return }
+                        let fraction = Double(sent) / Double(total)
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  let idx = self.items.firstIndex(where: { $0.id == itemId }) else { return }
+                            self.items[idx].progress = fraction
+                        }
+                    }
+                )
+                let statusValue = result.status?.lowercased() ?? ""
+                let isDuplicate = statusValue.contains("duplicate") || statusValue.contains("exists")
+                return UploadResult(id: result.id, isDuplicate: isDuplicate)
+            } catch ResumableUploadError.unsupportedByServer {
+                // Fallback auf POST /api/assets
+            }
+        }
+
         let url = apiClient.baseURL.appending(path: "api/assets")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -187,16 +226,8 @@ extension UploadManager {
         let boundary = UUID().uuidString
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
-        let mimeType = mimeTypeFor(item.fileURL)
-        let fileURL = item.fileURL
-        let fileName = item.fileName
-        let livePhotoVideoId = item.livePhotoVideoId
-        let exactCreationDate = await EXIFExtractor.extractCreationDate(from: fileURL)
-
+        let mimeType = mimeTypeFor(fileURL)
         let tempURL = try await Task.detached(priority: .utility) {
-            let fileAttrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
-            let createdAt = exactCreationDate ?? fileAttrs?[.creationDate] as? Date ?? Date()
-            let modifiedAt = fileAttrs?[.modificationDate] as? Date ?? Date()
             return try Self.buildMultipartFile(
                 fileURL: fileURL,
                 fileName: fileName,

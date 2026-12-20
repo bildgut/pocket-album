@@ -15,6 +15,7 @@ final class CachedAlbum {
     var endDate: String?
     var thumbnailAssetId: String?
     var isShared: Bool = false
+    var isPinned: Bool = false
     var isMarkedForOffline: Bool = false
     var assetIds: [String] = []
 
@@ -29,6 +30,7 @@ final class CachedAlbum {
         self.endDate = album.endDate
         self.thumbnailAssetId = album.albumThumbnailAssetId
         self.isShared = album.isShared
+        self.isPinned = album.isPinned
     }
 
     /// Update from a server album. Returns true if any field actually changed.
@@ -42,6 +44,7 @@ final class CachedAlbum {
         if self.startDate != album.startDate { self.startDate = album.startDate; changed = true }
         if self.endDate != album.endDate { self.endDate = album.endDate; changed = true }
         if self.thumbnailAssetId != album.albumThumbnailAssetId { self.thumbnailAssetId = album.albumThumbnailAssetId; changed = true }
+        if self.isPinned != album.isPinned { self.isPinned = album.isPinned; changed = true }
         return changed
     }
 
@@ -58,7 +61,8 @@ final class CachedAlbum {
             albumThumbnailAssetId: thumbnailAssetId,
             shared: isShared,
             hasSharedLink: nil,
-            owner: nil
+            owner: nil,
+            isPinned: isPinned
         )
     }
 }

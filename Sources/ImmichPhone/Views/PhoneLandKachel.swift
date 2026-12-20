@@ -14,7 +14,7 @@ struct PhoneLandKachel: View {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay { titelbild }
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             Text(Laendernamen.anzeigename(fuer: land.name, sprache: .current))
                 .font(.subheadline.weight(.medium))
                 .lineLimit(1)

@@ -92,11 +92,13 @@ struct PhoneOfflineQuellenView: View {
                 zeigtPersonenAuswahl = false
             }
         }
-        .confirmationDialog(
+        .alert(
             zuEntfernen.map { String(localized: "Remove “\($0.titel(tage: tage))” from this iPhone?") } ?? "",
-            isPresented: Binding(get: { zuEntfernen != nil }, set: { if !$0 { zuEntfernen = nil } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { zuEntfernen != nil }, set: { if !$0 { zuEntfernen = nil } })
         ) {
+            Button(String(localized: "Cancel"), role: .cancel) {
+                zuEntfernen = nil
+            }
             Button("Remove", role: .destructive) {
                 if let quelle = zuEntfernen { entferne(quelle) }
                 zuEntfernen = nil

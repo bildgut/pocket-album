@@ -42,7 +42,7 @@ extension ImmichAPIClient {
     func getSharedAlbums() async throws -> [Album] {
         var components = URLComponents(url: baseURL.appending(path: "api/albums"), resolvingAgainstBaseURL: false)!
         components.queryItems = [
-            URLQueryItem(name: "shared", value: "true")
+            URLQueryItem(name: "isShared", value: "true")
         ]
         let (data, response) = try await performData(for: makeRequest(url: components.url!), retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
@@ -275,15 +275,39 @@ extension ImmichAPIClient {
         // Wer löschen will, schickt den leeren String ausdrücklich; genau das tut
         // `EditAlbumSheet`, wenn der Nutzer das Feld geleert hat.
         if let description {
-            body["description"] = description
+            body["description"] = description.isEmpty ? NSNull() : description
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (_, response) = try await performData(for: request, retryClass: .freely)
+        let (data, response) = try await performData(for: request, retryClass: .freely)
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            throw APIError.httpError((response as? HTTPURLResponse)?.statusCode ?? -1)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
+            if statusCode == 400, let detail = ImmichValidationError.parse(from: data) {
+                AppLogger.api.error("updateAlbum(\(id)) abgelehnt: \(detail, privacy: .public)")
+            }
+            throw APIError.httpError(statusCode)
         }
         AppLogger.api.info("updateAlbum(\(id)): name='\(name)' description='\(description ?? "")'")
+    }
+
+    /// Pinnt oder löst ein Album serverseitig (`PATCH /api/albums/{id}`, ab Immich v4.0.0).
+    func setAlbumPinned(id: String, isPinned: Bool) async throws {
+        let url = baseURL.appending(path: "api/albums/\(id)")
+        var request = URLRequest(url: url)
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuthHeaders(to: &request)
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["isPinned": isPinned])
+
+        let (data, response) = try await performData(for: request, retryClass: .freely)
+        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
+            if statusCode == 400, let detail = ImmichValidationError.parse(from: data) {
+                AppLogger.api.error("setAlbumPinned(\(id)) abgelehnt: \(detail, privacy: .public)")
+            }
+            throw APIError.httpError(statusCode)
+        }
+        AppLogger.api.info("setAlbumPinned(\(id)): isPinned=\(isPinned)")
     }
 
     /// Remove specific assets from an album without deleting the assets themselves.

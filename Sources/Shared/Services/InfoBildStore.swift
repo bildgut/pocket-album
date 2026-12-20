@@ -13,8 +13,24 @@ final class InfoBildStore {
     }
 
     func speichere(assetId: String, ergebnis: String, unterart: String?, promptVersion: Int, filterVersion: Int) {
-        let vorhanden = befund(assetId: assetId)
-        if let vorhanden {
+        vermerke(assetId: assetId, ergebnis: ergebnis, unterart: unterart,
+                 promptVersion: promptVersion, filterVersion: filterVersion, bekanntNeu: false)
+        sichern()
+    }
+
+    /// Reiht einen Befund im Kontext ein, ohne sofort auf die Platte zu schreiben.
+    ///
+    /// Mit `bekanntNeu == true` entfällt der `SELECT`-Roundtrip je Asset — nur
+    /// zulässig, wenn vorab gegen den Datenbank-Snapshot geprüft wurde, dass
+    /// `assetId` noch nicht existiert (sonst greift das `@Attribute(.unique)`-Upsert
+    /// erst beim `save()` oder wir nehmen die sichere Vorab-Prüfung).
+    func vermerke(assetId: String,
+                  ergebnis: String,
+                  unterart: String?,
+                  promptVersion: Int,
+                  filterVersion: Int,
+                  bekanntNeu: Bool = false) {
+        if !bekanntNeu, let vorhanden = befund(assetId: assetId) {
             vorhanden.result = ergebnis
             vorhanden.subtype = unterart
             vorhanden.promptVersion = promptVersion
@@ -26,12 +42,42 @@ final class InfoBildStore {
                 promptVersion: promptVersion, filterVersion: filterVersion
             ))
         }
+    }
+
+    /// Schreibt alle vorgemerkten Änderungen gemeinsam in eine Transaktion.
+    func sichern() {
+        guard modelContext.hasChanges else { return }
         do {
             try modelContext.save()
         } catch {
             modelContext.rollback()
-            AppLogger.ui.error("InfoBild: Befund für \(assetId) nicht gespeichert: \(error.localizedDescription)")
+            AppLogger.ui.error("InfoBild: Befunde nicht gespeichert: \(error.localizedDescription)")
         }
+    }
+
+    /// Liest alle vorhandenen Stände, bekannten Asset-IDs und die Zahl der
+    /// Ablehnungen in einem Durchgang abseits des MainActors.
+    nonisolated static func snapshot(aus container: ModelContainer) -> (staende: [InfoBildOffen.Stand], bekannteIds: Set<String>, anzahlAbgelehnt: Int) {
+        let context = ModelContext(container)
+        let eintraege = (try? context.fetch(FetchDescriptor<InfoBildBefund>())) ?? []
+        var staende: [InfoBildOffen.Stand] = []
+        staende.reserveCapacity(eintraege.count)
+        var bekannteIds: Set<String> = []
+        bekannteIds.reserveCapacity(eintraege.count)
+        var anzahlAbgelehnt = 0
+        for eintrag in eintraege {
+            staende.append(.init(
+                assetId: eintrag.assetId,
+                result: eintrag.result,
+                promptVersion: eintrag.promptVersion,
+                filterVersion: eintrag.filterVersion
+            ))
+            bekannteIds.insert(eintrag.assetId)
+            if eintrag.result == InfoBildBefund.ergebnisAbgelehnt {
+                anzahlAbgelehnt += 1
+            }
+        }
+        return (staende, bekannteIds, anzahlAbgelehnt)
     }
 
     func befund(assetId: String) -> InfoBildBefund? {
@@ -111,7 +157,9 @@ enum InfoBildOffen {
         let stand = Dictionary(befunde.map { ($0.assetId, $0) }, uniquingKeysWith: { _, neu in neu })
         return alle.filter { id in
             guard let s = stand[id] else { return true }
-            if s.result == InfoBildBefund.ergebnisOhne { return s.filterVersion < filterVersion }
+            if s.result == InfoBildBefund.ergebnisOhne || s.result == InfoBildBefund.ergebnisFehlt {
+                return s.filterVersion < filterVersion
+            }
             return s.promptVersion < promptVersion || s.filterVersion < filterVersion
         }
     }

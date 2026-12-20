@@ -96,7 +96,7 @@ struct PhoneFeedRaster: View {
     }
 
     var body: some View {
-        let columns = PhoneRasterSpalten.gridItems(columns: activePinch.columns, spacing: 2)
+        let columns = PhoneRasterSpalten.gridItems(columns: activePinch.displayColumns, spacing: 2)
         let firstSectionId = feed.abschnitte.first?.id
         let pipeline = connection?.imagePipeline ?? .shared
         let connState = connection?.state ?? .disconnected
@@ -117,7 +117,7 @@ struct PhoneFeedRaster: View {
                 }
             }
             .padding(.horizontal, 2)
-            .animation(.smooth(duration: 0.22), value: activePinch.columns)
+            .animation(.smooth(duration: 0.22), value: activePinch.displayColumns)
             .environment(activeZoomSources)
 
             fuss
@@ -299,6 +299,8 @@ struct PhoneFeedScrollContainer<EmptyOverlay: View>: View {
     @ViewBuilder var emptyOverlay: () -> EmptyOverlay
 
     @Environment(PhoneViewerHost.self) private var viewerHost: PhoneViewerHost?
+    @AppStorage(PhoneDateScrollerMetrics.showsDateScrollerKey, store: AppEnvironment.defaults)
+    private var showsDateScroller = true
     @State private var pinch = PhoneGridPinchModel()
     @State private var zoomSources = PhoneViewerZoomSources()
     @State private var scrollObserver = PhoneScrollObserver()
@@ -319,6 +321,7 @@ struct PhoneFeedScrollContainer<EmptyOverlay: View>: View {
                     }
                 )
             }
+            .scrollIndicators(showsDateScroller && !feed.scrollerSections.isEmpty ? .hidden : .automatic)
             .onScrollGeometryChange(for: PhoneScrollMetrics.self) { geo in
                 PhoneScrollMetrics(
                     offsetY: geo.contentOffset.y + geo.contentInsets.top,
@@ -349,7 +352,7 @@ struct PhoneFeedScrollContainer<EmptyOverlay: View>: View {
                     scrollObserver: scrollObserver,
                     sections: feed.scrollerSections,
                     sectionsRevision: feed.scrollerRevision,
-                    columns: pinch.columns,
+                    columns: pinch.displayColumns,
                     flows: false,
                     zoomSources: zoomSources,
                     hostBounds: viewerHost?.hostBounds ?? .zero,

@@ -35,15 +35,24 @@ struct PhoneEntdeckenView: View {
                 }
             }
             .navigationTitle(PhoneOrtsTexts.titel)
-            .navigationBarTitleDisplayMode(.inline)
-            // Immer sichtbar: Die Suche ist hier der Haupteinstieg. Mit der
-            // Voreinstellung klappte iOS das Feld beim Scrollen weg.
+            .navigationBarTitleDisplayMode(modell.auswahl.istLeer ? .large : .inline)
             .searchable(
                 text: $modell.suchtext,
-                placement: .navigationBarDrawer(displayMode: .always),
                 prompt: Text(PhoneOrtsTexts.suchPrompt)
             )
             .onSubmit(of: .search) { sucheText() }
+            .toolbar {
+                if !modell.auswahl.istLeer && modell.suchtext.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            waehle(.leer)
+                        } label: {
+                            Label(PhoneOrtsTexts.titel, systemImage: "chevron.backward")
+                        }
+                    }
+                }
+            }
+            .toolbar(collageAuswahl.istAktiv ? .hidden : .visible, for: .tabBar)
         }
         .phoneOfflineProgressBanner()
         .fullScreenCover(isPresented: $zeigtSwipe) {
@@ -156,7 +165,7 @@ struct PhoneEntdeckenView: View {
                         Text(PhoneOrtsTexts.nurMitOrt)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 16)
                     }
                 }
                 orteAbschnitt
@@ -177,7 +186,7 @@ struct PhoneEntdeckenView: View {
     private func abschnittsKopf(_ titel: String) -> some View {
         Text(titel)
             .font(.title3.weight(.bold))
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
     }
 
     @ViewBuilder private var swipeKachelAbschnitt: some View {
@@ -186,7 +195,7 @@ struct PhoneEntdeckenView: View {
                 zeigtSwipe = true
             } label: {
                 HStack(spacing: 14) {
-                    Image(systemName: "rectangle.stack")
+                    Image(systemName: "rectangle.on.rectangle.angled")
                         .font(.title2)
                         .foregroundStyle(Marke.akzent)
                         .frame(width: 52, height: 52)
@@ -209,14 +218,14 @@ struct PhoneEntdeckenView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
         }
     }
 
     @ViewBuilder private var zuletztAbschnitt: some View {
         if !modell.zuletzt.isEmpty {
             abschnittsKopf(PhoneOrtsTexts.zuletzt)
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 ForEach(modell.zuletzt) { eintrag in
                     Button {
                         modell.uebernimmNamen(eintrag.personenNamen)
@@ -234,7 +243,7 @@ struct PhoneEntdeckenView: View {
                             }
                         }
                         .padding(12)
-                        .background(.quaternary, in: .rect(cornerRadius: 12))
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -246,7 +255,7 @@ struct PhoneEntdeckenView: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -272,13 +281,13 @@ struct PhoneEntdeckenView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .padding(12)
-                        .background(.quaternary, in: .rect(cornerRadius: 12))
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -287,11 +296,13 @@ struct PhoneEntdeckenView: View {
             HStack {
                 abschnittsKopf(PhoneOrtsTexts.personen)
                 Spacer()
-                NavigationLink(PhoneOrtsTexts.alle) {
-                    PhonePersonenListe(personen: modell.allePersonen, apiClient: apiClient, tippen: waehlePerson)
+                if modell.allePersonen.count > modell.personen.count {
+                    NavigationLink(PhoneOrtsTexts.alle) {
+                        PhonePersonenListe(personen: modell.allePersonen, apiClient: apiClient, tippen: waehlePerson)
+                    }
+                    .font(.subheadline)
+                    .padding(.trailing, 16)
                 }
-                .font(.subheadline)
-                .padding(.trailing, 14)
             }
             PhonePersonenReihe(personen: modell.personen, apiClient: apiClient, tippen: waehlePerson)
                 .disabled(istOffline)
@@ -307,7 +318,7 @@ struct PhoneEntdeckenView: View {
                         PhoneChip(titel: String(jahr), anzahl: nil, aktiv: false) { waehle(.jahr(jahr)) }
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
             }
             .disabled(istOffline)
         }
@@ -328,7 +339,7 @@ struct PhoneEntdeckenView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .disabled(istOffline)
                 .opacity(istOffline ? 0.5 : 1)
@@ -350,7 +361,7 @@ struct PhoneEntdeckenView: View {
                         Text(PhoneOrtsTexts.alleLaender(laender.count))
                             .font(.subheadline.weight(.semibold))
                     }
-                    .padding(14)
+                    .padding(16)
                 }
             }
         } else if istOffline {
@@ -416,7 +427,7 @@ struct PhoneEntdeckenView: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.top, 8)
     }
 
@@ -454,7 +465,7 @@ struct PhoneEntdeckenView: View {
                     .padding(.top, 40)
             }
         }
-        .overlay(alignment: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if !istOffline {
                 PhoneCollageOverlayPill(auswahl: collageAuswahl) {
                     collageAnfrage = PhoneCollageAnfrage(
@@ -519,12 +530,19 @@ struct PhoneEntdeckenView: View {
     @ViewBuilder private var chipReihen: some View {
         let facetten = modell.facetten
         let auswahl = modell.auswahl
+        let stadtAusgewaehlt = Set([auswahl.stadt].compactMap { $0 })
+        let jahrAusgewaehlt = Set([auswahl.jahr].compactMap { $0 }.map(String.init))
+        let zeigtStaedte = (!facetten.staedte.isEmpty || facetten.staedteLaden)
+            && !PhoneOrtsFacettenRechnung.istRedundant(chips: facetten.staedte, ausgewaehlt: stadtAusgewaehlt, treffer: facetten.treffer)
+        let zeigtJahre = (!facetten.jahre.isEmpty || facetten.jahreLaden)
+            && !PhoneOrtsFacettenRechnung.istRedundant(chips: facetten.jahre, ausgewaehlt: jahrAusgewaehlt, treffer: facetten.treffer)
+
         VStack(alignment: .leading, spacing: 12) {
-            if !facetten.staedte.isEmpty || facetten.staedteLaden {
+            if zeigtStaedte {
                 PhoneChipReihe(
                     titel: PhoneOrtsTexts.staedte,
                     chips: facetten.staedte,
-                    ausgewaehlt: Set([auswahl.stadt].compactMap { $0 }),
+                    ausgewaehlt: stadtAusgewaehlt,
                     laedt: facetten.staedteLaden
                 ) { chip in
                     // Nicht `auswahl.mitStadt(…)` von oben: Das ist der Stand beim
@@ -532,11 +550,11 @@ struct PhoneEntdeckenView: View {
                     Task { await modell.tippeStadt(chip, apiClient: apiClient) }
                 }
             }
-            if !facetten.jahre.isEmpty || facetten.jahreLaden {
+            if zeigtJahre {
                 PhoneChipReihe(
                     titel: PhoneOrtsTexts.jahre,
                     chips: facetten.jahre,
-                    ausgewaehlt: Set([auswahl.jahr].compactMap { $0 }.map(String.init)),
+                    ausgewaehlt: jahrAusgewaehlt,
                     laedt: facetten.jahreLaden
                 ) { chip in
                     Task { await modell.tippeJahr(chip, apiClient: apiClient) }
@@ -563,10 +581,11 @@ struct PhoneEntdeckenView: View {
                     modell.personenErmitteln(apiClient: apiClient)
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
         case .bereit(let chips):
-            if !chips.isEmpty {
-                PhoneChipReihe(titel: PhoneOrtsTexts.personen, chips: chips, ausgewaehlt: Set(modell.auswahl.personen)) { chip in
+            let ausgewaehlt = Set(modell.auswahl.personen)
+            if !chips.isEmpty && !PhoneOrtsFacettenRechnung.istRedundant(chips: chips, ausgewaehlt: ausgewaehlt, treffer: modell.facetten.treffer) {
+                PhoneChipReihe(titel: PhoneOrtsTexts.personen, chips: chips, ausgewaehlt: ausgewaehlt) { chip in
                     Task { await modell.tippePerson(chip, apiClient: apiClient) }
                 }
             }
@@ -574,7 +593,7 @@ struct PhoneEntdeckenView: View {
             Text(text)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
         }
     }
 

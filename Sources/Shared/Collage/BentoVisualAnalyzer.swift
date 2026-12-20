@@ -147,16 +147,31 @@ enum BentoVisualAnalyzer {
     /// Erzeugt ein harmonisches, kontrastgeprüftes Theme („Aus Fotos“) aus den dominanten Bildfarben.
     static func adaptiveThemePalette(from image: CGImage) -> BentoAdaptivePalette {
         let palette = extractPalette(from: image, count: 5)
+        let avgLuma = palette.isEmpty ? 0.5 : palette.reduce(0.0) { $0 + luminance(r: $1.r, g: $1.g, b: $1.b) } / Double(palette.count)
+        return adaptiveThemePalette(from: image, palette: palette, forceDark: avgLuma < 0.34)
+    }
+
+    /// Erzeugt gezielt entweder eine helle oder dunkle foto-adaptive Galerie-Palette.
+    static func adaptiveThemePalette(from image: CGImage, forceDark: Bool) -> BentoAdaptivePalette {
+        let palette = extractPalette(from: image, count: 5)
+        return adaptiveThemePalette(from: image, palette: palette, forceDark: forceDark)
+    }
+
+    private static func adaptiveThemePalette(
+        from image: CGImage,
+        palette: [BentoRGB],
+        forceDark: Bool
+    ) -> BentoAdaptivePalette {
         guard !palette.isEmpty else {
+            let fallbackTheme: BentoCollageTheme = forceDark ? .cinema : .editorial
             return BentoAdaptivePalette(
-                background: BentoCollageTheme.editorial.backgroundRGB,
-                title: BentoCollageTheme.editorial.titleRGB,
-                meta: BentoCollageTheme.editorial.metaRGB,
-                accent: BentoCollageTheme.editorial.accentRGB
+                background: fallbackTheme.backgroundRGB,
+                title: fallbackTheme.titleRGB,
+                meta: fallbackTheme.metaRGB,
+                accent: fallbackTheme.accentRGB
             )
         }
 
-        let avgLuma = palette.reduce(0.0) { $0 + luminance(r: $1.r, g: $1.g, b: $1.b) } / Double(palette.count)
         let dominant = palette[palette.count / 2]
 
         // Lebendigste Farbe für Akzent suchen
@@ -164,18 +179,18 @@ enum BentoVisualAnalyzer {
             chroma(a) < chroma(b)
         } ?? dominant
 
-        if avgLuma < 0.34 {
+        if forceDark {
             // Dunkle, stimmungsvolle Galerie-Basis mit leichter Tönung aus dem Foto
             let bg = BentoRGB(
-                r: 0.065 + dominant.r * 0.075,
-                g: 0.065 + dominant.g * 0.075,
-                b: 0.070 + dominant.b * 0.080
+                r: 0.058 + dominant.r * 0.085,
+                g: 0.060 + dominant.g * 0.085,
+                b: 0.068 + dominant.b * 0.095
             )
             let title = BentoRGB(r: 0.955, g: 0.948, b: 0.932)
-            let meta = BentoRGB(r: 0.695, g: 0.700, b: 0.715)
+            let meta = BentoRGB(r: 0.700, g: 0.705, b: 0.720)
             let accent = BentoRGB(
-                r: max(vivid.r, 0.55),
-                g: max(vivid.g, 0.42),
+                r: max(vivid.r, 0.56),
+                g: max(vivid.g, 0.44),
                 b: max(vivid.b, 0.36)
             )
             return BentoAdaptivePalette(background: bg, title: title, meta: meta, accent: accent)

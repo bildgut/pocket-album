@@ -80,6 +80,26 @@ final class InfoBildStore {
         return (staende, bekannteIds, anzahlAbgelehnt)
     }
 
+    /// Liest nur positive Befunde (`dokument`/`screenshot`) abseits des MainActors
+    /// und bildet sie direkt auf ihre Immich-Tag-Pfade ab.
+    nonisolated static func positiveTagZuordnungen(aus container: ModelContainer) -> [String: String] {
+        let context = ModelContext(container)
+        let dokument = InfoBildArt.dokument.rawValue
+        let screenshot = InfoBildArt.screenshot.rawValue
+        let descriptor = FetchDescriptor<InfoBildBefund>(
+            predicate: #Predicate { $0.result == dokument || $0.result == screenshot }
+        )
+        let eintraege = (try? context.fetch(descriptor)) ?? []
+        var zuordnungen: [String: String] = [:]
+        zuordnungen.reserveCapacity(eintraege.count)
+        for eintrag in eintraege {
+            if let pfad = InfoBildTagPfad.pfad(ergebnis: eintrag.result, unterart: eintrag.subtype) {
+                zuordnungen[eintrag.assetId] = pfad
+            }
+        }
+        return zuordnungen
+    }
+
     func befund(assetId: String) -> InfoBildBefund? {
         var descriptor = FetchDescriptor<InfoBildBefund>(
             predicate: #Predicate { $0.assetId == assetId }

@@ -82,19 +82,22 @@ final class InfoBildScanner {
     private let store: InfoBildStore
     private let vorfilterFenster: Int
     private let speicherBatchGroesse: Int
+    private let onTrefferGesichert: (@MainActor () -> Void)?
 
     init(
         einordner: any InfoBildEinordner,
         bildQuelle: any InfoBildBildQuelle,
         store: InfoBildStore,
         vorfilterFenster: Int = InfoBildScanner.standardVorfilterFenster,
-        speicherBatchGroesse: Int = InfoBildScanner.speicherBatchGroesse
+        speicherBatchGroesse: Int = InfoBildScanner.speicherBatchGroesse,
+        onTrefferGesichert: (@MainActor () -> Void)? = nil
     ) {
         self.einordner = einordner
         self.bildQuelle = bildQuelle
         self.store = store
         self.vorfilterFenster = max(1, vorfilterFenster)
         self.speicherBatchGroesse = max(1, speicherBatchGroesse)
+        self.onTrefferGesichert = onTrefferGesichert
     }
 
     func pausiere() {
@@ -233,6 +236,9 @@ final class InfoBildScanner {
                 store.sichern()
                 ungesichert = 0
                 letzteSicherung = jetzt
+                if trefferGefunden {
+                    onTrefferGesichert?()
+                }
             }
 
             if trefferGefunden || jetzt - letzteAnzeige >= .milliseconds(100) {

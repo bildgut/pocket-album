@@ -43,6 +43,58 @@ enum FrozenSchemaV3 {
     }
 }
 
+/// Bis einschließlich V14 hatte CachedAlbum kein isPinned.
+/// Die historischen Schema-Versionen V1–V14 MÜSSEN diese alte Form referenzieren,
+/// sonst passt die Checksumme des bestehenden V14-On-Disk-Stores zu keinem Schema
+/// und der App-Start legt einen leeren Store an.
+enum FrozenSchemaV14 {
+    @Model
+    final class CachedAlbum {
+        #Index<CachedAlbum>([\.albumId])
+
+        @Attribute(.unique) var albumId: String
+        var albumName: String
+        var albumDescription: String?
+        var assetCount: Int
+        var createdAt: String
+        var updatedAt: String
+        var startDate: String?
+        var endDate: String?
+        var thumbnailAssetId: String?
+        var isShared: Bool = false
+        var isMarkedForOffline: Bool = false
+        var assetIds: [String] = []
+
+        init(
+            albumId: String,
+            albumName: String,
+            albumDescription: String? = nil,
+            assetCount: Int = 0,
+            createdAt: String,
+            updatedAt: String,
+            startDate: String? = nil,
+            endDate: String? = nil,
+            thumbnailAssetId: String? = nil,
+            isShared: Bool = false,
+            isMarkedForOffline: Bool = false,
+            assetIds: [String] = []
+        ) {
+            self.albumId = albumId
+            self.albumName = albumName
+            self.albumDescription = albumDescription
+            self.assetCount = assetCount
+            self.createdAt = createdAt
+            self.updatedAt = updatedAt
+            self.startDate = startDate
+            self.endDate = endDate
+            self.thumbnailAssetId = thumbnailAssetId
+            self.isShared = isShared
+            self.isMarkedForOffline = isMarkedForOffline
+            self.assetIds = assetIds
+        }
+    }
+}
+
 // MARK: - V1 (Baseline – bis 2026-06-11)
 
 enum SchemaV1: VersionedSchema {
@@ -50,7 +102,7 @@ enum SchemaV1: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -71,7 +123,7 @@ enum SchemaV2: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -93,7 +145,7 @@ enum SchemaV3: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -116,7 +168,7 @@ enum SchemaV4: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -139,7 +191,7 @@ enum SchemaV5: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -163,7 +215,7 @@ enum SchemaV6: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -188,7 +240,7 @@ enum SchemaV7: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -212,7 +264,7 @@ enum SchemaV8: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -239,7 +291,7 @@ enum SchemaV9: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -267,7 +319,7 @@ enum SchemaV10: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -296,7 +348,7 @@ enum SchemaV11: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -327,7 +379,7 @@ enum SchemaV12: VersionedSchema {
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
-            CachedAlbum.self,
+            FrozenSchemaV14.CachedAlbum.self,
             SyncState.self,
             PendingAction.self,
             ApplePhotosSyncState.self,
@@ -370,17 +422,26 @@ enum SchemaV14: VersionedSchema {
     }
 }
 
+// MARK: - V15 (2026-12-20 – CachedAlbum.isPinned)
+
+enum SchemaV15: VersionedSchema {
+    static var versionIdentifier = Schema.Version(15, 0, 0)
+    static var models: [any PersistentModel.Type] {
+        SchemaV14.models.map { $0 == FrozenSchemaV14.CachedAlbum.self ? CachedAlbum.self : $0 }
+    }
+}
+
 // MARK: - Migration Plan
 
 enum ImmichMacMigrationPlan: SchemaMigrationPlan {
-    static let currentSchema: any VersionedSchema.Type = SchemaV14.self
+    static let currentSchema: any VersionedSchema.Type = SchemaV15.self
 
     static var schemas: [any VersionedSchema.Type] {
         [
             SchemaV1.self, SchemaV2.self, SchemaV3.self, SchemaV4.self,
             SchemaV5.self, SchemaV6.self, SchemaV7.self, SchemaV8.self,
             SchemaV9.self, SchemaV10.self, SchemaV11.self, SchemaV12.self,
-            SchemaV13.self, SchemaV14.self,
+            SchemaV13.self, SchemaV14.self, SchemaV15.self,
         ]
     }
 
@@ -388,7 +449,7 @@ enum ImmichMacMigrationPlan: SchemaMigrationPlan {
         [migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5,
          migrateV5toV6, migrateV6toV7, migrateV7toV8, migrateV8toV9,
          migrateV9toV10, migrateV10toV11, migrateV11toV12, migrateV12toV13,
-         migrateV13toV14]
+         migrateV13toV14, migrateV14toV15]
     }
 
     /// V1 → V2: SmartAlbumFolder hinzugefügt, SmartAlbum bekommt folderID (optional) und sortIndex (Int = 0).
@@ -498,5 +559,13 @@ enum ImmichMacMigrationPlan: SchemaMigrationPlan {
     static let migrateV13toV14 = MigrationStage.lightweight(
         fromVersion: SchemaV13.self,
         toVersion: SchemaV14.self
+    )
+
+    /// V14 → V15: CachedAlbum bekommt isPinned: Bool = false (Immich v4.0.0).
+    /// Historische Schemas referenzieren FrozenSchemaV14.CachedAlbum; das neue Feld
+    /// hat einen Default-Wert → Lightweight Migration reicht.
+    static let migrateV14toV15 = MigrationStage.lightweight(
+        fromVersion: SchemaV14.self,
+        toVersion: SchemaV15.self
     )
 }

@@ -102,36 +102,12 @@ struct PhonePersonenAuswahlView: View {
     }
 
     private func lade() async {
-        guard let apiClient = connection.apiClient else {
-            laedt = false
-            return
-        }
-        let speicher = PhoneEinstiegeSpeicher.standard
-        if let snapshot = speicher.laden(basis: apiClient.baseURL), !snapshot.personen.isEmpty {
-            personenVomServer = snapshot.personen
-            laedt = false
-        }
+        defer { laedt = false }
+        guard let apiClient = connection.apiClient else { return }
         do {
-            let frisch = try await apiClient.getPeople()
-            personenVomServer = frisch
-            fehler = nil
-            if var vorhanden = speicher.laden(basis: apiClient.baseURL) {
-                vorhanden.personen = frisch
-                speicher.speichern(vorhanden)
-            } else {
-                speicher.speichern(PhoneEinstiegeSnapshot(
-                    basis: apiClient.baseURL.absoluteString,
-                    personen: frisch,
-                    jahre: [],
-                    aktualisiertAm: .distantPast,
-                    geteilteAlben: PhoneGeteilteAlben.aktuell
-                ))
-            }
+            personenVomServer = try await apiClient.getPeople()
         } catch {
-            if personenVomServer.isEmpty {
-                fehler = String(localized: "Couldn't load people: \(error.localizedDescription)")
-            }
+            fehler = String(localized: "Couldn't load people: \(error.localizedDescription)")
         }
-        laedt = false
     }
 }

@@ -45,6 +45,10 @@ struct PhoneAssetInfo: Equatable, Sendable {
     let objektiv: String?
     /// `ƒ/1.8 · 1/250 s · 24 mm · ISO 100` — fehlende Teile fallen weg.
     let belichtung: String?
+    /// Strukturierte Optik-Segmente für die Monospace-Datenleiste.
+    let belichtungsTeile: [ExposureSpecItem]
+    /// Kompakte Format- und Auflösungs-Badges (`RAW`, `DNG`, `JXL`, `HEIC`, `LIVE`, `4K`).
+    let formatBadges: [MediaSpecBadge]
     let aufloesung: String?
     let dateigroesse: String?
     let dateityp: String?
@@ -56,6 +60,7 @@ struct PhoneAssetInfo: Equatable, Sendable {
     var hatWann: Bool { datum != nil }
     var hatWie: Bool {
         kamera != nil || objektiv != nil || belichtung != nil
+            || !belichtungsTeile.isEmpty || !formatBadges.isEmpty
             || aufloesung != nil || dateigroesse != nil || dateityp != nil
     }
 
@@ -123,6 +128,21 @@ struct PhoneAssetInfo: Equatable, Sendable {
         belichtung = Self.belichtung(
             blende: exif?.fNumber, zeit: exif?.exposureTime,
             brennweite: exif?.focalLength, iso: exif?.iso
+        )
+        belichtungsTeile = MediaSpecExtractor.exposureItems(
+            focalLength: exif?.focalLength,
+            fNumber: exif?.fNumber,
+            exposureTime: exif?.exposureTime,
+            iso: exif?.iso
+        )
+        formatBadges = MediaSpecExtractor.badges(
+            fileName: asset.originalFileName,
+            isVideo: asset.isVideo,
+            isLivePhoto: asset.livePhotoVideoId != nil,
+            isHDR: false,
+            width: asset.effectiveWidth,
+            height: asset.effectiveHeight,
+            includeStandardFormats: true
         )
         aufloesung = Self.aufloesung(breite: asset.effectiveWidth, hoehe: asset.effectiveHeight)
         dateigroesse = exif?.fileSizeInByte.flatMap { $0 > 0 ? Self.bytes($0) : nil }

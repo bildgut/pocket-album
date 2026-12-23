@@ -74,6 +74,7 @@ struct PhoneZoombareFotoflaeche: UIViewRepresentable {
     let assetId: String
     let image: UIImage?
     let isCurrentPage: Bool
+    var prefersHDR: Bool = true
     let liveController: PhoneLivePhotoController
     var onSingleTap: () -> Void = {}
     var onZoomChanged: (Bool) -> Void = { _ in }
@@ -93,6 +94,7 @@ struct PhoneZoombareFotoflaeche: UIViewRepresentable {
             assetId: assetId,
             image: image,
             isCurrentPage: isCurrentPage,
+            prefersHDR: prefersHDR,
             liveController: liveController
         )
         return view
@@ -104,6 +106,7 @@ struct PhoneZoombareFotoflaeche: UIViewRepresentable {
             assetId: assetId,
             image: image,
             isCurrentPage: isCurrentPage,
+            prefersHDR: prefersHDR,
             liveController: liveController
         )
     }
@@ -308,9 +311,15 @@ final class PhoneZoomFotoContainerView: UIView {
         assetId: String,
         image: UIImage?,
         isCurrentPage: Bool,
+        prefersHDR: Bool = true,
         liveController: PhoneLivePhotoController
     ) {
         installGesturesIfNeeded()
+
+        let targetRange: UIImage.DynamicRange = prefersHDR ? .high : .standard
+        if pictureView.preferredImageDynamicRange != targetRange {
+            pictureView.preferredImageDynamicRange = targetRange
+        }
 
         let assetChanged = currentAssetId != assetId
         if assetChanged {

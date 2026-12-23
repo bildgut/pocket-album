@@ -11,6 +11,7 @@ struct ImmichPhoneApp: App {
     @UIApplicationDelegateAdaptor(PhoneAppDelegat.self) private var appDelegat
 
     @State private var connectionManager: ConnectionManager
+    private let colorwayStore = PhoneColorwayStore.shared
 
     init() {
         // Kontowechsel leert Store, Offline-Dateien und Rasterindex, bevor der neue
@@ -49,9 +50,10 @@ struct ImmichPhoneApp: App {
     var body: some Scene {
         WindowGroup {
             PhoneRootView()
-                .tint(Marke.akzent)
+                .tint(colorwayStore.active.accent)
                 .defaultAppStorage(AppEnvironment.defaults)
                 .environment(connectionManager)
+                .environment(colorwayStore)
                 .modifier(PhoneOfflineNachholer(connection: connectionManager,
                                                 container: PhoneModelContainer.shared))
                 .modifier(PhoneDriveLifecycleModifier(connection: connectionManager,

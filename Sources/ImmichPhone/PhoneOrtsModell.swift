@@ -26,28 +26,9 @@ final class PhoneOrtsModell {
     var suchtext = ""
 
     let feed = PhonePhotoFeed()
-    let facetten: PhoneOrtsFacetten
+    let facetten = PhoneOrtsFacetten()
 
     private let speicher: PhoneOrtsKatalogSpeicher
-    private let einstiegeSpeicher: PhoneEinstiegeSpeicher
-    private let suchIndexSpeicher: PhoneSuchIndexSpeicher
-    private let defaults: UserDefaults
-
-    /// Optionaler lokaler Suchindex (Stufe 2, opt-in).
-    private(set) var suchIndex: PhoneSuchIndex?
-    private(set) var suchIndexLaeuft = false
-    private(set) var suchIndexFortschritt: PhoneSuchIndexAufbau.Fortschritt?
-    private(set) var suchIndexGroesseBytes: Int64?
-    private(set) var suchIndexFehler: String?
-    private var suchIndexTask: Task<Void, Never>?
-    private var suchIndexID: UInt64 = 0
-
-    var suchIndexAktiv: Bool {
-        defaults.bool(forKey: PhoneSuchIndex.aktivKey)
-    }
-
-    private var einstiegeSnapshot: PhoneEinstiegeSnapshot?
-
     /// Für welchen Server `katalog` geladen wurde.
     private var basis: URL?
     /// Der Server, für den `aufbauTask` gerade läuft — `nil`, solange keiner läuft.
@@ -66,18 +47,8 @@ final class PhoneOrtsModell {
     private var facettenTask: Task<Void, Never>?
     private var personenTask: Task<Void, Never>?
 
-    init(
-        speicher: PhoneOrtsKatalogSpeicher = .standard,
-        einstiegeSpeicher: PhoneEinstiegeSpeicher = .standard,
-        facettenSpeicher: PhoneFacettenSpeicher = .standard,
-        suchIndexSpeicher: PhoneSuchIndexSpeicher = .standard,
-        defaults: UserDefaults = AppEnvironment.defaults
-    ) {
+    init(speicher: PhoneOrtsKatalogSpeicher = .standard) {
         self.speicher = speicher
-        self.einstiegeSpeicher = einstiegeSpeicher
-        self.facetten = PhoneOrtsFacetten(speicher: facettenSpeicher)
-        self.suchIndexSpeicher = suchIndexSpeicher
-        self.defaults = defaults
     }
 
     /// Fragt die Key-Rechte ab (`ConnectionManager.keyRechte.darf`). Die Ansicht
@@ -100,46 +71,12 @@ final class PhoneOrtsModell {
             await wechsleServer(zu: apiClient)
         }
         guard !offline else { return }
-        if suchIndexAktiv {
-            pruefeSuchIndexAuffrischung(apiClient: apiClient, jetzt: jetzt)
-        }
         // Auch neu, wenn seit dem Aufbau ein geteiltes Album hinzukam oder wegfiel —
         // sonst fehlten dessen Orte bis zu einer Viertelstunde.
         if katalog?.istFrisch(jetzt: jetzt) != true
             || katalog?.passt(zuGeteiltenAlben: PhoneGeteilteAlben.aktuell) != true {
             await aktualisieren(apiClient: apiClient, jetzt: jetzt)
         }
-    }
-
-    /// Startet Katalog- und Einstiege-Laden **parallel** nach einem einmaligen Serverwechsel,
-    /// damit gecachte Personen nicht auf den Ortskatalog warten müssen.
-    func erscheintUndLadeEinstiege(
-        apiClient: ImmichAPIClient,
-        offline: Bool,
-        personenErlaubt: Bool,
-        jetzt: Date = Date()
-    ) async {
-        if basis != apiClient.baseURL {
-            await wechsleServer(zu: apiClient)
-        }
-        guard !offline else { return }
-        if suchIndexAktiv {
-            pruefeSuchIndexAuffrischung(apiClient: apiClient, jetzt: jetzt)
-        }
-        let brauchtKatalog = katalog?.istFrisch(jetzt: jetzt) != true
-            || katalog?.passt(zuGeteiltenAlben: PhoneGeteilteAlben.aktuell) != true
-        async let katalogLauf: Void = aktualisiereWennNoetig(brauchtKatalog, apiClient: apiClient, jetzt: jetzt)
-        async let einstiegeLauf: Void = ladeEinstiege(
-            apiClient: apiClient,
-            personenErlaubt: personenErlaubt,
-            jetzt: jetzt
-        )
-        _ = await (katalogLauf, einstiegeLauf)
-    }
-
-    private func aktualisiereWennNoetig(_ noetig: Bool, apiClient: ImmichAPIClient, jetzt: Date) async {
-        guard noetig else { return }
-        await aktualisieren(apiClient: apiClient, jetzt: jetzt)
     }
 
     /// Voller Lauf. Aus der Frische-Regel, dem Aktualisieren-Zug und — mit
@@ -264,14 +201,9 @@ final class PhoneOrtsModell {
 
         let land = neu.land.flatMap { katalog?.land($0) }
         let gespeichert = neu.istNurLand ? neu.land.flatMap { katalog?.staedteAnzahlen[$0] } : nil
-        let indexSnapshot = suchIndexAktiv ? suchIndex : nil
         facettenTask = Task { [facetten] in
             let gezaehlt = await facetten.laden(
-                fuer: neu,
-                katalogLand: land,
-                gespeicherteStaedte: gespeichert,
-                apiClient: apiClient,
-                lokalerIndex: indexSnapshot
+                fuer: neu, katalogLand: land, gespeicherteStaedte: gespeichert, apiClient: apiClient
             )
             // Ein Abbruch ist eine Absicherung, kein verlässlicher Zeitpunkt: Bis hierher
             // kann die Auswahl weitergezogen sein oder der Server gewechselt haben, ohne
@@ -322,9 +254,7 @@ final class PhoneOrtsModell {
         aufbauTask = nil
         aufbauServer = nil
         baut = false
-        leereSuchIndex()
         speicher.loeschen()
-        einstiegeSpeicher.loeschen()
         katalog = nil
         basis = nil
         aufbauFehler = nil
@@ -337,93 +267,6 @@ final class PhoneOrtsModell {
         PhoneZuletztGesucht.vergiss()
         // Die geteilten Alben gehörten dem abgemeldeten Konto.
         PhoneGeteilteAlben.setze([])
-    }
-
-    // MARK: - Lokaler Suchindex (Stufe 2, opt-in)
-
-    func setzeSuchIndexAktiv(_ aktiv: Bool, apiClient: ImmichAPIClient?) {
-        defaults.set(aktiv, forKey: PhoneSuchIndex.aktivKey)
-        if aktiv {
-            guard let apiClient else { return }
-            if basis != apiClient.baseURL {
-                basis = apiClient.baseURL
-            }
-            if let geladen = suchIndexSpeicher.laden(basis: apiClient.baseURL) {
-                suchIndex = geladen
-                suchIndexGroesseBytes = suchIndexSpeicher.dateiGroesseBytes()
-            }
-            suchIndexAktualisieren(apiClient: apiClient, voll: suchIndex == nil)
-        } else {
-            leereSuchIndex()
-        }
-    }
-
-    func suchIndexAktualisieren(apiClient: ImmichAPIClient, voll: Bool = false) {
-        suchIndexTask?.cancel()
-        suchIndexID &+= 1
-        let meineID = suchIndexID
-        let vorher = voll ? nil : suchIndex
-        let serverBasis = apiClient.baseURL
-        if basis != serverBasis {
-            basis = serverBasis
-        }
-        suchIndexLaeuft = true
-        suchIndexFehler = nil
-        suchIndexFortschritt = PhoneSuchIndexAufbau.Fortschritt(geladen: 0, gesamt: nil, istDelta: vorher != nil)
-
-        suchIndexTask = Task { [weak self, suchIndexSpeicher] in
-            do {
-                let gebaut = try await PhoneSuchIndexAufbau.aufbauen(
-                    apiClient: apiClient,
-                    vorher: vorher,
-                    fortschritt: { [weak self] stand in
-                        Task { @MainActor [weak self] in
-                            guard let self, self.suchIndexID == meineID else { return }
-                            self.suchIndexFortschritt = stand
-                        }
-                    }
-                )
-                try await Task.detached(priority: .utility) {
-                    try suchIndexSpeicher.speichern(gebaut)
-                }.value
-                let groesse = suchIndexSpeicher.dateiGroesseBytes()
-                guard let self, self.suchIndexID == meineID, self.basis == serverBasis, !Task.isCancelled else { return }
-                self.suchIndex = gebaut
-                self.suchIndexGroesseBytes = groesse
-                self.suchIndexFehler = nil
-            } catch {
-                let abgebrochen = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
-                guard let self, self.suchIndexID == meineID, self.basis == serverBasis, !abgebrochen else { return }
-                AppLogger.cache.error("Lokaler Suchindex gescheitert: \(error.localizedDescription, privacy: .public)")
-                self.suchIndexFehler = error.localizedDescription
-            }
-            if let self, self.suchIndexID == meineID {
-                self.suchIndexLaeuft = false
-                self.suchIndexFortschritt = nil
-                self.suchIndexTask = nil
-            }
-        }
-    }
-
-    private func pruefeSuchIndexAuffrischung(apiClient: ImmichAPIClient, jetzt: Date) {
-        guard suchIndexAktiv, !suchIndexLaeuft else { return }
-        let passt = suchIndex?.passt(zuGeteiltenAlben: PhoneGeteilteAlben.aktuell) == true
-        let frisch = suchIndex?.istFrisch(jetzt: jetzt) == true
-        if !passt || !frisch {
-            suchIndexAktualisieren(apiClient: apiClient, voll: !passt)
-        }
-    }
-
-    private func leereSuchIndex() {
-        suchIndexTask?.cancel()
-        suchIndexTask = nil
-        suchIndexID &+= 1
-        suchIndex = nil
-        suchIndexGroesseBytes = nil
-        suchIndexFortschritt = nil
-        suchIndexFehler = nil
-        suchIndexLaeuft = false
-        suchIndexSpeicher.loeschen()
     }
 
     // MARK: - Einstiege (Entdecken)
@@ -468,29 +311,14 @@ final class PhoneOrtsModell {
 
     /// Personen (nur mit `person.read`) und die Jahresspanne — parallel. „Zuletzt
     /// gesucht“ ist lokal und steht sofort da.
-    func ladeEinstiege(
-        apiClient: ImmichAPIClient,
-        personenErlaubt: Bool,
-        erzwungen: Bool = false,
-        jetzt: Date = Date()
-    ) async {
+    func ladeEinstiege(apiClient: ImmichAPIClient, personenErlaubt: Bool) async {
         zuletzt = PhoneZuletztGesucht.lade(basis: apiClient.baseURL.absoluteString)
-        let geteilteAlben = PhoneGeteilteAlben.aktuell
-        if !erzwungen,
-           let snapshot = einstiegeSnapshot,
-           snapshot.basis == apiClient.baseURL.absoluteString,
-           snapshot.istFrisch(jetzt: jetzt),
-           snapshot.passt(zuGeteiltenAlben: geteilteAlben),
-           (!personenErlaubt || !allePersonen.isEmpty) {
-            return
-        }
-
         einstiegeLauf &+= 1
         let lauf = einstiegeLauf
         laedtEinstiege = true
         let statistikErlaubt = darf(PhoneOrtsKatalogAufbau.statistikRecht)
         let aufgabe = Task { [weak self] in
-            async let leute: [Person]? = personenErlaubt ? (try? await apiClient.getPeople()) : nil
+            async let leute: [Person] = personenErlaubt ? ((try? await apiClient.getPeople()) ?? []) : []
             async let jahresLeiste: PhoneJahresZaehlung.Ergebnis = {
                 let (aeltestes, juengstes) = await Self.jahresSpanne(apiClient: apiClient)
                 return await PhoneJahresZaehlung.jahre(
@@ -502,25 +330,9 @@ final class PhoneOrtsModell {
             let gezaehlt = await jahresLeiste
             guard let self, lauf == self.einstiegeLauf else { return }
             if gezaehlt.statistikAbgelehnt { self.merkeAbgelehnt(PhoneOrtsKatalogAufbau.statistikRecht) }
-            // Bei `!personenErlaubt` oder vorübergehendem Netzfehler gecachte Personen behalten.
-            if let geladen {
-                self.allePersonen = Self.sichtbar(geladen)
-                self.personen = Array(self.allePersonen.prefix(12))
-            }
-            if !gezaehlt.jahre.isEmpty {
-                self.jahre = gezaehlt.jahre
-            }
-            if self.basis == apiClient.baseURL, (geladen != nil || !gezaehlt.jahre.isEmpty) {
-                let snapshot = PhoneEinstiegeSnapshot(
-                    basis: apiClient.baseURL.absoluteString,
-                    personen: geladen ?? self.einstiegeSnapshot?.personen ?? [],
-                    jahre: self.jahre,
-                    aktualisiertAm: jetzt,
-                    geteilteAlben: geteilteAlben
-                )
-                self.einstiegeSnapshot = snapshot
-                self.einstiegeSpeicher.speichern(snapshot)
-            }
+            self.allePersonen = Self.sichtbar(geladen)
+            self.personen = Array(self.allePersonen.prefix(12))
+            self.jahre = gezaehlt.jahre
         }
         einstiegeTask = aufgabe
         await aufgabe.value
@@ -532,7 +344,6 @@ final class PhoneOrtsModell {
         einstiegeLauf &+= 1
         einstiegeTask = nil
         laedtEinstiege = false
-        einstiegeSnapshot = nil
         personen = []
         allePersonen = []
         jahre = []
@@ -597,28 +408,8 @@ final class PhoneOrtsModell {
         aufbauFehler = nil
         facettenTask?.cancel()
         personenTask?.cancel()
-        suchIndexTask?.cancel()
-        suchIndexTask = nil
-        suchIndexID &+= 1
-        suchIndexLaeuft = false
-        suchIndexFortschritt = nil
-        suchIndexFehler = nil
-        facetten.bereiteServerVor(apiClient.baseURL)
+        facetten.vergiss()
         vergissEinstiege()
-        if let snapshot = einstiegeSpeicher.laden(basis: apiClient.baseURL) {
-            einstiegeSnapshot = snapshot
-            allePersonen = Self.sichtbar(snapshot.personen)
-            personen = Array(allePersonen.prefix(12))
-            jahre = snapshot.jahre
-        }
-        zuletzt = PhoneZuletztGesucht.lade(basis: apiClient.baseURL.absoluteString)
-        if suchIndexAktiv {
-            suchIndex = suchIndexSpeicher.laden(basis: apiClient.baseURL)
-            suchIndexGroesseBytes = suchIndexSpeicher.dateiGroesseBytes()
-        } else {
-            suchIndex = nil
-            suchIndexGroesseBytes = nil
-        }
         await waehle(.leer, apiClient: apiClient)
     }
 

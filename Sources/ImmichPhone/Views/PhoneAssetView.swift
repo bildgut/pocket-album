@@ -96,6 +96,12 @@ struct PhoneAssetView: View {
     @AppStorage(PhoneLivePhotoController.stillDefaultsKey, store: AppEnvironment.defaults)
     private var livePhotosStill = false
 
+    @AppStorage(HDRImageDecoder.enabledKey, store: AppEnvironment.defaults)
+    private var showHDR = true
+
+    @State private var hdrAssetIds: Set<String> = []
+    @State private var sdrPreviewActive = false
+
     init(
         eintraege: [PhoneAlbumGridEintrag],
         start: Int,
@@ -136,6 +142,19 @@ struct PhoneAssetView: View {
     private var aktuellerIndex: Int? {
         guard let aktuelleId else { return nil }
         return seiten.firstIndex { $0.id == aktuelleId }
+    }
+
+    private func viewerSpecBadges(for eintrag: PhoneAlbumGridEintrag) -> [MediaSpecBadge] {
+        guard let meta = metainfos[eintrag.id] else { return [] }
+        return MediaSpecExtractor.badges(
+            fileName: meta.originalFileName ?? "",
+            isVideo: eintrag.isVideo,
+            isLivePhoto: false,
+            isHDR: false,
+            width: meta.width,
+            height: meta.height,
+            includeStandardFormats: false
+        )
     }
 
     private var activeLiveController: PhoneLivePhotoController? {
@@ -206,6 +225,14 @@ struct PhoneAssetView: View {
                             showsVideoControls: showsChrome,
                             bottomSafeAreaInset: bottomInset,
                             liveRegistry: liveRegistry,
+                            prefersHDR: showHDR && !sdrPreviewActive,
+                            onHDRDetected: { id, isHDR in
+                                if isHDR {
+                                    hdrAssetIds.insert(id)
+                                } else {
+                                    hdrAssetIds.remove(id)
+                                }
+                            },
                             onToggleChrome: { toggleChrome() },
                             onVideoPlayed: { scheduleChromeFadeForVideo() },
                             onZoomChanged: { zoomed in
@@ -240,12 +267,37 @@ struct PhoneAssetView: View {
             .overlay(alignment: .top) {
                 if showsChrome {
                     VStack(spacing: 8) {
-                        HStack(alignment: .center, spacing: 8) {
+                        HStack(alignment: .center, spacing: 6) {
                             if let eintrag = aktuellerEintrag,
                                !eintrag.isVideo,
                                let liveController = activeLiveController,
                                liveController.isLivePhoto {
                                 PhoneLivePhotoBadge(controller: liveController)
+                            }
+
+                            if let eintrag = aktuellerEintrag {
+                                if !eintrag.isVideo && showHDR && hdrAssetIds.contains(eintrag.id) {
+                                    Button {
+                                        sdrPreviewActive.toggle()
+                                    } label: {
+                                        MediaSpecBadgePill(
+                                            label: sdrPreviewActive ? "SDR" : "HDR",
+                                            style: sdrPreviewActive ? .outlined : .accentGold,
+                                            compact: true,
+                                            onDarkBackdrop: true
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .sensoryFeedback(.selection, trigger: sdrPreviewActive)
+                                    .accessibilityLabel(String(localized: "HDR / SDR comparison"))
+                                    .accessibilityValue(sdrPreviewActive ? "SDR" : "HDR")
+                                    .accessibilityHint(String(localized: "Double tap to toggle HDR display for this photo."))
+                                }
+
+                                let badges = viewerSpecBadges(for: eintrag)
+                                ForEach(badges) { badge in
+                                    MediaSpecBadgePill(badge: badge, compact: true, onDarkBackdrop: true)
+                                }
                             }
 
                             Spacer(minLength: 8)
@@ -314,6 +366,7 @@ struct PhoneAssetView: View {
                 hatSeitOeffnenGewechselt = true
             }
             isCurrentPageZoomed = false
+            sdrPreviewActive = false
             closeDrag = nil
             closePinch = nil
             chromeFadeTask?.cancel()
@@ -769,6 +822,8 @@ struct PhoneViewerAssetMeta: Equatable {
     let monthKey: String?
     let displayTitle: String?
     let displayDate: String?
+    let width: Int?
+    let height: Int?
     let fromServer: Bool
 
     init(asset: Asset, localFilePath: String? = nil, fromServer: Bool) {
@@ -783,6 +838,8 @@ struct PhoneViewerAssetMeta: Equatable {
         let info = PhoneAssetInfo(asset: asset)
         let parts = [info.datum, info.uhrzeit].compactMap { $0 }
         self.displayDate = parts.isEmpty ? nil : parts.joined(separator: " ")
+        self.width = asset.effectiveWidth
+        self.height = asset.effectiveHeight
         self.fromServer = fromServer
     }
 
@@ -799,6 +856,8 @@ struct PhoneViewerAssetMeta: Equatable {
         let info = PhoneAssetInfo(asset: asset)
         let parts = [info.datum, info.uhrzeit].compactMap { $0 }
         self.displayDate = parts.isEmpty ? nil : parts.joined(separator: " ")
+        self.width = asset.effectiveWidth
+        self.height = asset.effectiveHeight
         self.fromServer = false
     }
 }
@@ -895,6 +954,8 @@ private struct PhoneAssetPage: View {
     let showsVideoControls: Bool
     let bottomSafeAreaInset: CGFloat
     let liveRegistry: PhoneLivePhotoRegistry
+    let prefersHDR: Bool
+    let onHDRDetected: (String, Bool) -> Void
     let onToggleChrome: () -> Void
     let onVideoPlayed: () -> Void
     let onZoomChanged: (Bool) -> Void
@@ -1001,6 +1062,7 @@ private struct PhoneAssetPage: View {
                 assetId: assetId,
                 image: displayImage,
                 isCurrentPage: isCurrentPage,
+                prefersHDR: prefersHDR,
                 liveController: liveController,
                 onSingleTap: onToggleChrome,
                 onZoomChanged: onZoomChanged,
@@ -1063,7 +1125,8 @@ private struct PhoneAssetPage: View {
                 allowHDR: showHDR
             ) {
                 guard !Task.isCancelled else { return }
-                displayImage = decoded
+                displayImage = decoded.image
+                onHDRDetected(id, decoded.isHDR)
                 pruefungAbgeschlossen = true
                 return
             }
@@ -1103,6 +1166,9 @@ private struct PhoneAssetPage: View {
                     guard !Task.isCancelled else { return }
                     if let hdrCGImage = hdrResult.image {
                         displayImage = UIImage(cgImage: hdrCGImage)
+                        onHDRDetected(id, true)
+                    } else if hdrResult.decoded {
+                        onHDRDetected(id, false)
                     }
                 }
             } else {
@@ -1131,25 +1197,26 @@ private struct PhoneAssetPage: View {
 
     private static let maxKantenlaenge: CGFloat = 3000
 
-    private static func heruntergerechnetesBild(bei url: URL, laengsteKante: CGFloat, allowHDR: Bool) async -> UIImage? {
+    private static func heruntergerechnetesBild(bei url: URL, laengsteKante: CGFloat, allowHDR: Bool) async -> (image: UIImage, isHDR: Bool)? {
         await Task.detached(priority: .userInitiated) {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-            var options: [CFString: Any] = [
+            let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: laengsteKante
             ]
-            if allowHDR && HDRImageDecoder.hasHDRMetadata(source: source) {
+            let hasHDR = HDRImageDecoder.hasHDRMetadata(source: source)
+            if allowHDR && hasHDR {
                 var hdrOptions = options
                 hdrOptions[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR
                 if let hdrImage = CGImageSourceCreateThumbnailAtIndex(source, 0, hdrOptions as CFDictionary) {
-                    return UIImage(cgImage: hdrImage)
+                    return (UIImage(cgImage: hdrImage), true)
                 }
             }
             guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
                 return nil
             }
-            return UIImage(cgImage: cgImage)
+            return (UIImage(cgImage: cgImage), hasHDR)
         }.value
     }
 }

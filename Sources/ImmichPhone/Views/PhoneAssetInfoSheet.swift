@@ -74,23 +74,57 @@ struct PhoneAssetInfoSheet: View {
         if info.hatWie {
             abschnitt(Self.wieTitel) {
                 VStack(alignment: .leading, spacing: 10) {
+                    if !info.formatBadges.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(info.formatBadges) { badge in
+                                MediaSpecBadgePill(badge: badge)
+                            }
+                        }
+                    }
                     if let kamera = info.kamera {
                         Text(verbatim: kamera).font(.headline)
                     }
                     if let objektiv = info.objektiv {
                         Text(verbatim: objektiv).font(.subheadline).foregroundStyle(.secondary)
                     }
-                    if let belichtung = info.belichtung {
+                    if !info.belichtungsTeile.isEmpty {
+                        HStack(spacing: 0) {
+                            ForEach(Array(info.belichtungsTeile.enumerated()), id: \.element.id) { index, item in
+                                if index > 0 {
+                                    Divider()
+                                        .frame(height: 22)
+                                }
+                                VStack(spacing: 2) {
+                                    Text(verbatim: item.value)
+                                        .font(.subheadline.monospacedDigit().weight(.semibold))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                    Text(verbatim: item.unit)
+                                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                        .tracking(0.5)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
+                    } else if let belichtung = info.belichtung {
                         Text(verbatim: belichtung)
                             .font(.subheadline.monospacedDigit())
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
                     }
-                    let technik = [info.aufloesung, info.dateigroesse, info.dateityp].compactMap { $0 }
+                    let technik = [info.aufloesung, info.dateigroesse].compactMap { $0 }
                     if !technik.isEmpty {
                         Text(verbatim: technik.joined(separator: " · "))
-                            .font(.footnote)
+                            .font(.footnote.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }

@@ -6,8 +6,11 @@ import SwiftUI
 /// iOS nur auf dem Home-Bildschirm.
 struct PocketAlbumSymbol: View {
     var groesse: CGFloat = 64
+    /// Optional festes Farbschema (z. B. für die Colorway-Auswahl). `nil` folgt dem aktiven Colorway.
+    var colorway: PhoneColorway? = nil
 
     var body: some View {
+        let palette = (colorway ?? PhoneColorwayStore.shared.active).symbolPalette
         Canvas { kontext, flaeche in
             let s = flaeche.width / 1024
             func dreh(_ k: inout GraphicsContext, _ grad: Double, um p: CGPoint) {
@@ -18,19 +21,19 @@ struct PocketAlbumSymbol: View {
             func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
                 CGRect(x: x * s, y: y * s, width: w * s, height: h * s)
             }
-            // Hintergrund: Pfirsich → Koralle, diagonal
+            // Hintergrund, diagonal
             kontext.fill(Path(CGRect(origin: .zero, size: flaeche)), with: .linearGradient(
-                Gradient(colors: [Marke.pfirsich, Marke.koralle]),
+                Gradient(colors: [palette.bgStart, palette.bgEnd]),
                 startPoint: .zero, endPoint: CGPoint(x: flaeche.width, y: flaeche.height)))
-            // Gelber Abzug
+            // Linker Abzug
             var gelb = kontext
             dreh(&gelb, -14, um: CGPoint(x: 435 * s, y: 365 * s))
-            gelb.fill(Path(roundedRect: r(300, 200, 270, 330), cornerRadius: 28 * s), with: .color(Marke.sonne))
-            gelb.fill(Path(roundedRect: r(330, 236, 210, 190), cornerRadius: 14 * s), with: .color(Color(red: 1, green: 0.549, blue: 0.259)))
-            // Türkiser Abzug
+            gelb.fill(Path(roundedRect: r(300, 200, 270, 330), cornerRadius: 28 * s), with: .color(palette.card1))
+            gelb.fill(Path(roundedRect: r(330, 236, 210, 190), cornerRadius: 14 * s), with: .color(palette.card1Inner))
+            // Rechter Abzug
             var tuerkis = kontext
             dreh(&tuerkis, 11, um: CGPoint(x: 605 * s, y: 355 * s))
-            tuerkis.fill(Path(roundedRect: r(470, 190, 270, 330), cornerRadius: 28 * s), with: .color(Marke.tuerkis))
+            tuerkis.fill(Path(roundedRect: r(470, 190, 270, 330), cornerRadius: 28 * s), with: .color(palette.card2))
             tuerkis.fill(Path(ellipseIn: r(594, 244, 92, 92)), with: .color(.white.opacity(0.85)))
             // Tasche
             var tasche = Path()
@@ -42,13 +45,13 @@ struct PocketAlbumSymbol: View {
             tasche.addCurve(to: CGPoint(x: 232 * s, y: 640 * s),
                             control1: CGPoint(x: 352 * s, y: 840 * s), control2: CGPoint(x: 232 * s, y: 780 * s))
             tasche.closeSubpath()
-            kontext.fill(tasche, with: .color(Marke.jeans))
-            kontext.fill(Path(r(232, 450, 560, 70)), with: .color(Color(red: 0.165, green: 0.333, blue: 0.878)))
+            kontext.fill(tasche, with: .color(palette.pocket))
+            kontext.fill(Path(r(232, 450, 560, 70)), with: .color(palette.pocketTrim))
             // Naht
             var naht = Path()
             naht.move(to: CGPoint(x: 280 * s, y: 590 * s))
             naht.addLine(to: CGPoint(x: 744 * s, y: 590 * s))
-            kontext.stroke(naht, with: .color(Marke.sonne),
+            kontext.stroke(naht, with: .color(palette.stitch),
                            style: StrokeStyle(lineWidth: 24 * s, lineCap: .round, dash: [44 * s, 34 * s]))
         }
         .frame(width: groesse, height: groesse)
@@ -80,6 +83,7 @@ struct PocketAlbumSchriftzug: View {
     /// Ein `AttributedString` statt `Text + Text` (seit iOS 26 veraltet) — und
     /// statt Textinterpolation, die einen übersetzbaren Schlüssel „%@%@“ im
     /// Katalog erzeugte. Der Markenname wird nicht übersetzt.
+    @MainActor
     private static var markenname: AttributedString {
         var name = AttributedString("Pocket ")
         var album = AttributedString("Album")

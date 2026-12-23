@@ -10,13 +10,12 @@ enum Marke {
     static let tuerkis = Color(red: 0.180, green: 0.769, blue: 0.714)   // #2EC4B6
     static let jeans = Color(red: 0.114, green: 0.247, blue: 0.733)     // #1D3FBB
 
-    /// Akzent für Knöpfe, Chips, aktive Reiter. Im Dunkelmodus eine hellere Koralle —
-    /// die volle ist auf Schwarz zu dunkel für kleine Schrift.
-    static let akzent = Color(uiColor: UIColor { eigenschaften in
-        eigenschaften.userInterfaceStyle == .dark
-            ? UIColor(red: 1.0, green: 0.416, blue: 0.584, alpha: 1)  // #FF6A95
-            : UIColor(red: 1.0, green: 0.239, blue: 0.467, alpha: 1)
-    })
+    /// Akzent für Knöpfe, Chips, aktive Reiter. Folgt live dem gewählten
+    /// `PhoneColorway` (Standard: Koralle).
+    @MainActor
+    static var akzent: Color {
+        PhoneColorwayStore.shared.active.accent
+    }
 
     /// Der Name — bewusst nicht übersetzt.
     static let name = "Pocket Album"

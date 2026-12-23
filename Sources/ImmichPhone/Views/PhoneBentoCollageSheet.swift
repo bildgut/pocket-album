@@ -699,25 +699,18 @@ struct PhoneBentoCollageSheet: View {
                 .frame(minHeight: 36)
             }
 
-            HStack(spacing: 10) {
-                Image(systemName: "minus.magnifyingglass")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Slider(
-                    value: Binding(
-                        get: { viewModel.crop(for: photo.id).zoom },
-                        set: { viewModel.updateCropZoom(for: photo.id, zoom: $0) }
-                    ),
-                    in: 1.0...2.2
-                )
-                Image(systemName: "plus.magnifyingglass")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(verbatim: String(format: "%.1f×", current.zoom))
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 36, alignment: .trailing)
-            }
-            .frame(minHeight: 44)
+            PhoneSkalenRad(
+                value: Binding(
+                    get: { viewModel.crop(for: photo.id).zoom },
+                    set: { viewModel.updateCropZoom(for: photo.id, zoom: $0) }
+                ),
+                range: 1.0...2.2,
+                step: 0.05,
+                neutral: 1.0,
+                snapTolerance: 0.03,
+                format: { String(format: "%.2f×", $0) }
+            )
+            .frame(minHeight: 48)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

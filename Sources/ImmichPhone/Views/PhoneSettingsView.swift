@@ -80,10 +80,8 @@ struct PhoneSettingsView: View {
     @AppStorage(HDRImageDecoder.enabledKey, store: AppEnvironment.defaults)
     private var showHDR = true
 
-    @AppStorage(PhoneSuchIndex.aktivKey, store: AppEnvironment.defaults)
-    private var lokalerSuchIndexAktiv = false
-
     private var driveService: PhoneDriveService { PhoneDriveService.shared }
+    private var colorwayStore: PhoneColorwayStore { PhoneColorwayStore.shared }
 
     private var status: PhoneServerStatus {
         PhoneServerStatus.from(connection.state)
@@ -387,6 +385,50 @@ struct PhoneSettingsView: View {
 
     private var darstellungAbschnitt: some View {
         Section {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Colorway")
+                    .font(.subheadline.weight(.medium))
+
+                HStack(spacing: 10) {
+                    ForEach(PhoneColorway.allCases) { item in
+                        let isSelected = colorwayStore.active == item
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                colorwayStore.select(item)
+                            }
+                        } label: {
+                            VStack(spacing: 6) {
+                                PocketAlbumSymbol(groesse: 44, colorway: item)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 44 * 0.225, style: .continuous)
+                                            .strokeBorder(isSelected ? item.accent : Color.clear, lineWidth: 2.5)
+                                            .padding(-3)
+                                    )
+                                Text(item.displayName)
+                                    .font(.caption2.weight(isSelected ? .semibold : .regular))
+                                    .foregroundStyle(isSelected ? .primary : .secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.displayName)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 2)
+                .sensoryFeedback(.selection, trigger: colorwayStore.active)
+            }
+
+            Toggle(
+                String(localized: "Match App Icon"),
+                isOn: Binding(
+                    get: { colorwayStore.syncAppIcon },
+                    set: { colorwayStore.setSyncAppIcon($0) }
+                )
+            )
+
             Picker("First Tab", selection: $startReiterRohwert) {
                 Text("Photos").tag(PhoneReiter.fotos.rawValue)
                 Text("Albums").tag(PhoneReiter.alben.rawValue)
@@ -426,16 +468,7 @@ struct PhoneSettingsView: View {
         Section {
             Button {
                 guard let client = connection.apiClient else { return }
-                let personenErlaubt = connection.keyRechte.darf("person.read")
-                Task {
-                    async let katalogNeu: Void = orte.aktualisieren(apiClient: client, neuEinlesen: true)
-                    async let einstiegeNeu: Void = orte.ladeEinstiege(
-                        apiClient: client,
-                        personenErlaubt: personenErlaubt,
-                        erzwungen: true
-                    )
-                    _ = await (katalogNeu, einstiegeNeu)
-                }
+                Task { await orte.aktualisieren(apiClient: client, neuEinlesen: true) }
             } label: {
                 HStack {
                     Label("Reload Places", systemImage: "arrow.clockwise")
@@ -446,35 +479,6 @@ struct PhoneSettingsView: View {
                 }
             }
             .disabled(orte.baut || connection.apiClient == nil || connection.state.isOffline)
-
-            Toggle(
-                String(localized: "Local People & Places Index"),
-                isOn: $lokalerSuchIndexAktiv
-            )
-            .onChange(of: lokalerSuchIndexAktiv) { _, neu in
-                orte.setzeSuchIndexAktiv(neu, apiClient: connection.apiClient)
-            }
-
-            if lokalerSuchIndexAktiv {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(suchIndexStatusText)
-                        .font(.caption)
-                        .foregroundStyle(orte.suchIndexFehler != nil ? Color.orange : Color.secondary)
-                    Spacer()
-                    if orte.suchIndexLaeuft {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-
-                Button {
-                    guard let client = connection.apiClient else { return }
-                    orte.suchIndexAktualisieren(apiClient: client, voll: true)
-                } label: {
-                    Label("Rebuild Search Index", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(orte.suchIndexLaeuft || connection.apiClient == nil || connection.state.isOffline)
-            }
         } header: {
             Text("Places")
         } footer: {
@@ -483,45 +487,13 @@ struct PhoneSettingsView: View {
         }
     }
 
-    private var suchIndexStatusText: String {
-        if let fortschritt = orte.suchIndexFortschritt {
-            if let gesamt = fortschritt.gesamt, gesamt > 0 {
-                return String(localized: "Indexing \(fortschritt.geladen.formatted()) / \(gesamt.formatted())…")
-            }
-            if fortschritt.istDelta {
-                return String(localized: "Updating index (\(fortschritt.geladen.formatted()))…")
-            }
-            return String(localized: "Indexing \(fortschritt.geladen.formatted())…")
-        }
-        if let fehler = orte.suchIndexFehler {
-            return String(localized: "Index error: \(fehler)")
-        }
-        guard let index = orte.suchIndex else {
-            return String(localized: "Not built yet.")
-        }
-        let groesse = orte.suchIndexGroesseBytes.map {
-            ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
-        } ?? "–"
-        let zeit = index.aufgebautAm.formatted(.relative(presentation: .named))
-        return String(localized: "\(index.anzahl.formatted()) items · \(groesse) · \(zeit)")
-    }
-
     private var orteFusszeile: String {
-        let basis: String
-        if let katalog = orte.katalog {
-            let laender = String(localized: "\(katalog.laender.count) countries")
-            if let am = katalog.aufgebautAm {
-                basis = String(localized: "\(laender), loaded \(am.formatted(.relative(presentation: .named))).")
-            } else {
-                basis = String(localized: "\(laender), the last run was incomplete.")
-            }
-        } else {
-            basis = String(localized: "Not loaded yet.")
+        guard let katalog = orte.katalog else { return String(localized: "Not loaded yet.") }
+        let laender = String(localized: "\(katalog.laender.count) countries")
+        guard let am = katalog.aufgebautAm else {
+            return String(localized: "\(laender), the last run was incomplete.")
         }
-        if lokalerSuchIndexAktiv {
-            return basis + " " + String(localized: "The local index speeds up people, city and year chips for large libraries and offline use.")
-        }
-        return basis
+        return String(localized: "\(laender), loaded \(am.formatted(.relative(presentation: .named))).")
     }
 
     /// Räumt auf und meldet ab.

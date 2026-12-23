@@ -114,36 +114,10 @@ final class PhoneOrtsFacetten {
     /// Personen von Konto A bei Konto B (samt IDs, die dort in den Filter gerieten).
     private var personenCache: [PhoneSuchAuswahl: [PhoneOrtsChip]] = [:]
 
-    /// Persistenter LRU-Cache (`entdecken_facetten.json`). Nur aktiv, sobald
-    /// ``bereiteServerVor(_:)`` für einen Server aufgerufen wurde — so bleiben
-    /// isolierte Einheitstests ohne `bereiteServerVor` unabhängig voneinander.
-    private let speicher: PhoneFacettenSpeicher
-    private var basis: URL?
-    private var diskCache: [PhoneSuchAuswahl: PhoneFacettenEintrag] = [:]
-
-    init(speicher: PhoneFacettenSpeicher = .standard) {
-        self.speicher = speicher
-    }
-
-    /// Lädt den persistenten Facetten-Cache für `server` und räumt alte
-    /// In-Memory-Stände, falls der Server wechselt.
-    func bereiteServerVor(_ server: URL) {
-        if basis != server {
-            personenCache = [:]
-            leere()
-            basis = server
-        }
-        diskCache = speicher.laden(basis: server)
-    }
-
     /// Der Weg zum Vergessen: Abmelden und Serverwechsel. Leert die Reihen wie
-    /// ``leere()`` und zusätzlich den Personen- sowie Festplatten-Zwischenspeicher.
+    /// ``leere()`` und zusätzlich den Personen-Zwischenspeicher.
     func vergiss() {
         vergissPersonen()
-        diskCache = [:]
-        if basis != nil {
-            speicher.loeschen()
-        }
         leere()
     }
 
@@ -153,16 +127,6 @@ final class PhoneOrtsFacetten {
     /// niemand lüde sie danach neu.
     func vergissPersonen() {
         personenCache = [:]
-        guard !diskCache.isEmpty else { return }
-        var geaendert = false
-        for (schluessel, var eintrag) in diskCache where eintrag.personen != nil {
-            eintrag.personen = nil
-            diskCache[schluessel] = eintrag
-            geaendert = true
-        }
-        if geaendert {
-            speichereDiskCache()
-        }
     }
 
     func leere() {
@@ -179,8 +143,6 @@ final class PhoneOrtsFacetten {
     ///
     /// - Parameter gespeicherteStaedte: aus dem Katalog; gezeigt, **bevor** die
     ///   Zählung zurückkommt, und behalten, wenn sie scheitert.
-    /// - Parameter lokalerIndex: optionaler lokaler Suchindex (Stufe 2). Wenn er die
-    ///   Auswahl unterstützt, werden alle Reihen sofort und ohne Netz berechnet.
     /// - Returns: die frisch gezählten Städte, wenn `auswahl` nur ein Land ist (zum
     ///   Zurückschreiben in den Katalog), sonst `nil`.
     @discardableResult
@@ -188,8 +150,7 @@ final class PhoneOrtsFacetten {
         fuer auswahl: PhoneSuchAuswahl,
         katalogLand: PhoneOrtsLand?,
         gespeicherteStaedte: [PhoneOrtsChip]?,
-        apiClient: ImmichAPIClient,
-        lokalerIndex: PhoneSuchIndex? = nil
+        apiClient: ImmichAPIClient
     ) async -> [PhoneOrtsChip]? {
         // Ein schon abgebrochener Lauf, der erst jetzt anläuft, darf die Reihen der
         // neuen Auswahl nicht noch einmal auf „lädt" setzen.
@@ -197,73 +158,18 @@ final class PhoneOrtsFacetten {
         leere()
         let meine = generation
         guard !auswahl.istLeer else { return nil }
+        staedte = gespeicherteStaedte ?? []
+        staedteLaden = true
+        jahreLaden = true
+        personen = .laedt
 
-        // Stufe 2: lokaler Suchindex — sofort und ohne jede Netzanfrage.
-        if let lokalerIndex, lokalerIndex.unterstuetzt(auswahl) {
-            let lokal = lokalerIndex.facetten(fuer: auswahl)
-            treffer = lokal.treffer
-            staedte = lokal.staedte
-            staedteLaden = false
-            jahre = lokal.jahre
-            jahreLaden = false
-            personen = .bereit(lokal.personen)
-            return auswahl.istNurLand ? lokal.staedte : nil
-        }
-
-        // Stufe 1: gespeicherte Chips sofort anzeigen (kein Flackern), dann gegen
-        // die günstige Trefferzählung (/api/search/statistics) prüfen.
-        let gemerkt = diskCache[auswahl]
-        if let gemerkt {
-            treffer = gemerkt.treffer
-            staedte = gemerkt.staedte ?? gespeicherteStaedte ?? []
-            jahre = gemerkt.jahre ?? []
-            if let gespeichertePersonen = gemerkt.personen {
-                personenCache[auswahl] = gespeichertePersonen
-                personen = .bereit(gespeichertePersonen)
-            } else {
-                personen = .laedt
-            }
-            staedteLaden = false
-            jahreLaden = false
-        } else {
-            staedte = gespeicherteStaedte ?? []
-            staedteLaden = true
-            jahreLaden = true
-            personen = .laedt
-        }
-
-        let gezaehlt = await Self.zaehle(auswahl.searchFilter(), apiClient: apiClient)
-        guard meine == generation, !Task.isCancelled else { return nil }
-        treffer = gezaehlt
-
-        // Frische-Check: Wenn die Trefferzahl unverändert ist und Städte/Jahre
-        // bereits im Cache liegen, sparen wir alle weiteren Zähl- und Personenanfragen.
-        if let gezaehlt, let gemerkt, gezaehlt == gemerkt.treffer,
-           let gecachteStaedte = gemerkt.staedte, let gecachteJahre = gemerkt.jahre {
-            staedte = gecachteStaedte
-            jahre = gecachteJahre
-            staedteLaden = false
-            jahreLaden = false
-            aktualisiereDiskCache(fuer: auswahl, treffer: gezaehlt, staedte: gecachteStaedte, jahre: gecachteJahre, personen: gemerkt.personen)
-            if let gespeichertePersonen = gemerkt.personen {
-                personenCache[auswahl] = gespeichertePersonen
-                personen = .bereit(gespeichertePersonen)
-            } else if PhoneOrtsFacettenRechnung.personenAutomatisch(treffer: gezaehlt) || personenCache[auswahl] != nil {
-                await personenErmitteln(fuer: auswahl, apiClient: apiClient)
-            } else {
-                personen = .aufAnfrage(megabyte: PhoneOrtsFacettenRechnung.geschaetzteMegabyte(treffer: gezaehlt))
-            }
-            guard meine == generation, !Task.isCancelled else { return nil }
-            return auswahl.istNurLand ? gecachteStaedte : nil
-        }
-
-        if gemerkt != nil {
-            staedteLaden = true
-            jahreLaden = true
-        }
-
+        async let trefferZahl = Self.zaehle(auswahl.searchFilter(), apiClient: apiClient)
         async let stadtChips = Self.zaehleStaedte(auswahl.ohneStadt(), namen: katalogLand?.staedte ?? [], apiClient: apiClient)
         async let jahresChips = Self.zaehleJahre(auswahl.ohneJahr(), apiClient: apiClient)
+
+        let gezaehlt = await trefferZahl
+        guard meine == generation, !Task.isCancelled else { return nil }
+        treffer = gezaehlt
 
         let neueJahre = await jahresChips
         guard meine == generation, !Task.isCancelled else { return nil }
@@ -276,26 +182,12 @@ final class PhoneOrtsFacetten {
         staedteLaden = false
 
         if let gezaehlt {
-            // Nur bei wirklich geänderter Trefferzahl gegenüber einem gespeicherten
-            // Eintrag darf eine bestehende (ggf. manuell ermittelte) Personenliste
-            // verworfen werden.
-            let veraltet = gemerkt.map { $0.treffer != gezaehlt } ?? false
-            if veraltet {
-                personenCache[auswahl] = nil
-            }
-            aktualisiereDiskCache(
-                fuer: auswahl,
-                treffer: gezaehlt,
-                staedte: neueStaedte ?? gemerkt?.staedte,
-                jahre: neueJahre,
-                personen: veraltet ? nil : (gemerkt?.personen ?? personenCache[auswahl])
-            )
             if PhoneOrtsFacettenRechnung.personenAutomatisch(treffer: gezaehlt) || personenCache[auswahl] != nil {
                 await personenErmitteln(fuer: auswahl, apiClient: apiClient)
             } else {
                 personen = .aufAnfrage(megabyte: PhoneOrtsFacettenRechnung.geschaetzteMegabyte(treffer: gezaehlt))
             }
-        } else if gemerkt == nil {
+        } else {
             personen = .fehler(Self.trefferFehlerText)
         }
         // Derselbe Schutz wie oben, jetzt für den Rückgabewert: Ein Abbruch (oder eine
@@ -305,7 +197,7 @@ final class PhoneOrtsFacetten {
         return auswahl.istNurLand ? neueStaedte : nil
     }
 
-    /// Der Durchlauf über alle Treffer mit `withPeople`. Aus ``laden(fuer:katalogLand:gespeicherteStaedte:apiClient:lokalerIndex:)``
+    /// Der Durchlauf über alle Treffer mit `withPeople`. Aus ``laden(fuer:katalogLand:gespeicherteStaedte:apiClient:)``
     /// unter der Schwelle, sonst vom Knopf.
     func personenErmitteln(fuer auswahl: PhoneSuchAuswahl, apiClient: ImmichAPIClient) async {
         guard !Task.isCancelled else { return }
@@ -321,7 +213,6 @@ final class PhoneOrtsFacetten {
             let chips = PhoneOrtsFacettenRechnung.personen(aus: assets)
             personenCache[auswahl] = chips
             personen = .bereit(chips)
-            aktualisiereDiskCachePersonen(fuer: auswahl, personen: chips)
         } catch {
             // Eine mittendrin abgebrochene Anfrage wirft `URLError(.cancelled)` von
             // `session.data`, nicht `CancellationError` — beide sind kein Fehler,
@@ -330,51 +221,6 @@ final class PhoneOrtsFacetten {
             guard meine == generation, !abgebrochen else { return }
             personen = .fehler(error.localizedDescription)
         }
-    }
-
-    private func aktualisiereDiskCache(
-        fuer auswahl: PhoneSuchAuswahl,
-        treffer: Int,
-        staedte: [PhoneOrtsChip]?,
-        jahre: [PhoneOrtsChip]?,
-        personen: [PhoneOrtsChip]?
-    ) {
-        guard basis != nil else { return }
-        diskCache[auswahl] = PhoneFacettenEintrag(
-            auswahl: auswahl,
-            treffer: treffer,
-            staedte: staedte,
-            jahre: jahre,
-            personen: personen,
-            aktualisiertAm: Date()
-        )
-        speichereDiskCache()
-    }
-
-    private func aktualisiereDiskCachePersonen(fuer auswahl: PhoneSuchAuswahl, personen: [PhoneOrtsChip]) {
-        guard basis != nil else { return }
-        if var eintrag = diskCache[auswahl] {
-            eintrag.personen = personen
-            eintrag.aktualisiertAm = Date()
-            diskCache[auswahl] = eintrag
-        } else if let treffer {
-            diskCache[auswahl] = PhoneFacettenEintrag(
-                auswahl: auswahl,
-                treffer: treffer,
-                staedte: staedte.isEmpty ? nil : staedte,
-                jahre: jahre.isEmpty ? nil : jahre,
-                personen: personen,
-                aktualisiertAm: Date()
-            )
-        } else {
-            return
-        }
-        speichereDiskCache()
-    }
-
-    private func speichereDiskCache() {
-        guard let basis else { return }
-        speicher.speichern(diskCache, basis: basis)
     }
 
     // MARK: - Zählen

@@ -284,6 +284,7 @@ targets:
         # Zeigt auf `Resources/PocketAlbum.icon`. Vorher stand hier bewusst
         # der leere Wert, weil es kein Icon gab.
         ASSETCATALOG_COMPILER_APPICON_NAME: PocketAlbum
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "PocketAlbumPfirsich PocketAlbumTuerkis PocketAlbumJeans PocketAlbumGraphit"
       configs:
         Debug:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG

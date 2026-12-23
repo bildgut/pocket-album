@@ -91,9 +91,10 @@ struct PhoneEntdeckenView: View {
             let connection = connection
             modell.darf = { connection.keyRechte.darf($0) }
             modell.merkeAbgelehnt = { connection.merkeAbgelehnt($0) }
-            await modell.erscheintUndLadeEinstiege(
+            await modell.erscheint(apiClient: apiClient, offline: istOffline)
+            guard !istOffline else { return }
+            await modell.ladeEinstiege(
                 apiClient: apiClient,
-                offline: istOffline,
                 personenErlaubt: connection.keyRechte.darf("person.read")
             )
         }

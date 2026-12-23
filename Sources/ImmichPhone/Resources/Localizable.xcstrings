@@ -1,252 +1,22 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "No photos of this person are saved yet.": {
+    "%@ (self-signed)": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Von dieser Person sind noch keine Fotos gespeichert."
+            "value": "%@ (selbstsigniert)"
           }
         }
       }
     },
-    "Offline · saved content": {
+    "%@ items · %@ · %@": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Offline · gespeicherte Inhalte"
-          }
-        }
-      }
-    },
-    "Reconnect": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erneut verbinden"
-          }
-        }
-      }
-    },
-    "Loaded in This Order": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In dieser Reihenfolge geladen"
-          }
-        }
-      }
-    },
-    "Sources at the top are on this iPhone first. Drag to change the order.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Was oben steht, ist zuerst auf dem iPhone. Zum Ändern der Reihenfolge ziehen."
-          }
-        }
-      }
-    },
-    "Remove “%@” from this iPhone?": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "„%@“ vom iPhone entfernen?"
-          }
-        }
-      }
-    },
-    "The photos stay on the server.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Die Fotos bleiben auf dem Server."
-          }
-        }
-      }
-    },
-    "Used by Offline Photos": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Belegt durch Offline-Fotos"
-          }
-        }
-      }
-    },
-    "Person…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Person …"
-          }
-        }
-      }
-    },
-    "Add": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hinzufügen"
-          }
-        }
-      }
-    },
-    "To keep people offline, the API key needs the “person.read” permission.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Um Personen offline zu speichern, braucht der API-Schlüssel das Recht „person.read“."
-          }
-        }
-      }
-    },
-    "Albums are added from the album itself.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alben fügst du im Album selbst hinzu."
-          }
-        }
-      }
-    },
-    "Favorites, recent days, people and albums you keep on this iPhone.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Favoriten, letzte Tage, Personen und Alben, die du auf dem iPhone behältst."
-          }
-        }
-      }
-    },
-    "%lld sources": {
-      "localizations": {
-        "de": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld Quelle"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld Quellen"
-                }
-              }
-            }
-          }
-        },
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld source"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld sources"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Days": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tage"
-          }
-        }
-      }
-    },
-    "Remove from This iPhone": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vom iPhone entfernen"
-          }
-        }
-      }
-    },
-    "Choose Person": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Person wählen"
-          }
-        }
-      }
-    },
-    "Most Photos": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Häufigkeit"
-          }
-        }
-      }
-    },
-    "already offline": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "bereits offline"
-          }
-        }
-      }
-    },
-    "No people found": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keine Personen gefunden"
-          }
-        }
-      }
-    },
-    "Couldn't load people: %@": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Personen konnten nicht geladen werden: %@"
-          }
-        }
-      }
-    },
-    "Person": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Person"
+            "value": "%1$@ Einträge · %2$@ · %3$@"
           }
         }
       }
@@ -311,6 +81,16 @@
         }
       }
     },
+    "%@ · Grain: %@ — details under Look": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Körnung: %@ – Details unter Look"
+          }
+        }
+      }
+    },
     "%@, loaded %@.": {
       "localizations": {
         "de": {
@@ -327,6 +107,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@, der letzte Lauf war unvollständig."
+          }
+        }
+      }
+    },
+    "%lld Slides": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Slides"
+          }
+        }
+      }
+    },
+    "%lld Slides (4:5)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Slides (4:5)"
           }
         }
       }
@@ -491,6 +291,16 @@
         }
       }
     },
+    "%lld already on server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld schon auf dem Server"
+          }
+        }
+      }
+    },
     "%lld countries": {
       "localizations": {
         "de": {
@@ -531,12 +341,52 @@
         }
       }
     },
+    "%lld days": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Tage"
+          }
+        }
+      }
+    },
     "%lld failed": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "%lld fehlgeschlagen"
+          }
+        }
+      }
+    },
+    "%lld file(s) in the Files app are still waiting to upload. Disabling will remove them from the Files location.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Dateien-App warten noch %lld Datei(en) auf den Upload. Beim Deaktivieren werden sie aus dem Dateien-Bereich entfernt."
+          }
+        }
+      }
+    },
+    "%lld file(s) in the Files app are still waiting to upload. Signing out will remove them from the Files location.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Dateien-App warten noch %lld Datei(en) auf den Upload. Beim Abmelden werden sie aus dem Dateien-Bereich entfernt."
+          }
+        }
+      }
+    },
+    "%lld in iCloud": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld in iCloud"
           }
         }
       }
@@ -577,6 +427,26 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "%lld marked": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld vorgemerkt"
+          }
+        }
+      }
+    },
+    "%lld new": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld neu"
           }
         }
       }
@@ -701,6 +571,66 @@
         }
       }
     },
+    "%lld photos are still marked for trash. What would you like to do?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Fotos sind noch für den Papierkorb vorgemerkt. Was möchtest du tun?"
+          }
+        }
+      }
+    },
+    "%lld sources": {
+      "localizations": {
+        "de": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Quelle"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Quellen"
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld source"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld sources"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld uploaded": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hochgeladen"
+          }
+        }
+      }
+    },
     "%lld videos": {
       "localizations": {
         "de": {
@@ -751,6 +681,26 @@
         }
       }
     },
+    "1 photo is still marked for trash. What would you like to do?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 Foto ist noch für den Papierkorb vorgemerkt. Was möchtest du tun?"
+          }
+        }
+      }
+    },
+    "4:5 Slides Count": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anzahl 4:5-Slides"
+          }
+        }
+      }
+    },
     "API Key": {
       "localizations": {
         "de": {
@@ -781,6 +731,46 @@
         }
       }
     },
+    "About": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Über Pocket Album"
+          }
+        }
+      }
+    },
+    "Account & Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto & Server"
+          }
+        }
+      }
+    },
+    "Add": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hinzufügen"
+          }
+        }
+      }
+    },
+    "Add from Apple Photos": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus Apple Fotos hinzufügen"
+          }
+        }
+      }
+    },
     "Add to Favorites": {
       "localizations": {
         "de": {
@@ -791,12 +781,52 @@
         }
       }
     },
+    "Add to Link": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu Link hinzufügen"
+          }
+        }
+      }
+    },
+    "Add to Link…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu Link hinzufügen …"
+          }
+        }
+      }
+    },
+    "Added to Link": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu Link hinzugefügt"
+          }
+        }
+      }
+    },
     "Address": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Adresse"
+          }
+        }
+      }
+    },
+    "AirPlay and Audio Output": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AirPlay und Audioausgabe"
           }
         }
       }
@@ -831,6 +861,16 @@
         }
       }
     },
+    "Albums are added from the album itself.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alben fügst du im Album selbst hinzu."
+          }
+        }
+      }
+    },
     "All": {
       "localizations": {
         "de": {
@@ -851,6 +891,96 @@
         }
       }
     },
+    "All %lld items in this selection are already on your server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle %lld Elemente dieser Auswahl sind schon auf deinem Server."
+          }
+        }
+      }
+    },
+    "All Caught Up": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alles durchgesehen"
+          }
+        }
+      }
+    },
+    "All New": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle neuen"
+          }
+        }
+      }
+    },
+    "All Photos": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Fotos"
+          }
+        }
+      }
+    },
+    "All photos from the last 30 days have been reviewed.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Fotos der letzten 30 Tage wurden durchgesehen."
+          }
+        }
+      }
+    },
+    "All unrated photos from the last 30 days have been reviewed.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle unbewerteten Fotos der letzten 30 Tage wurden durchgesehen."
+          }
+        }
+      }
+    },
+    "Allow Download": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download erlauben"
+          }
+        }
+      }
+    },
+    "Allow Photo Access": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotozugriff erlauben"
+          }
+        }
+      }
+    },
+    "Allow photo access in Settings, or pick individual photos manually without full access.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erlaube den Fotozugriff in den Einstellungen oder wähle einzelne Fotos manuell ohne Vollzugriff aus."
+          }
+        }
+      }
+    },
     "Also over Cellular": {
       "localizations": {
         "de": {
@@ -867,6 +997,96 @@
           "stringUnit": {
             "state": "translated",
             "value": "Anna 2019, Strand, Italien …"
+          }
+        }
+      }
+    },
+    "Anyone with this link can view the added items.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeder mit diesem Link kann die hinzugefügten Elemente ansehen."
+          }
+        }
+      }
+    },
+    "Anyone with this link can view the selected items.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeder mit diesem Link kann die ausgewählten Elemente ansehen."
+          }
+        }
+      }
+    },
+    "App": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App"
+          }
+        }
+      }
+    },
+    "Apple Photos Albums": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple-Fotos-Alben"
+          }
+        }
+      }
+    },
+    "Apple Photos Import": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple-Fotos-Import"
+          }
+        }
+      }
+    },
+    "Aspect Ratio": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seitenverhältnis"
+          }
+        }
+      }
+    },
+    "At least 1 photo": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mindestens 1 Foto"
+          }
+        }
+      }
+    },
+    "Auto-play when swiping is off because Reduce Motion is enabled.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisches Abspielen beim Blättern ist aus, weil „Bewegung reduzieren“ aktiv ist."
+          }
+        }
+      }
+    },
+    "Bento & Studio": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bento & Studio"
           }
         }
       }
@@ -911,6 +1131,26 @@
         }
       }
     },
+    "Cancelled": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgebrochen"
+          }
+        }
+      }
+    },
+    "Cancelling upload…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload wird abgebrochen…"
+          }
+        }
+      }
+    },
     "Cancelling…": {
       "localizations": {
         "de": {
@@ -931,12 +1171,82 @@
         }
       }
     },
+    "Certificate Details": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zertifikatdetails"
+          }
+        }
+      }
+    },
+    "Certificate has changed": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zertifikat hat sich geändert"
+          }
+        }
+      }
+    },
+    "Certificate has expired": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zertifikat ist abgelaufen"
+          }
+        }
+      }
+    },
     "Change Credentials": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Zugangsdaten ändern"
+          }
+        }
+      }
+    },
+    "Checking %lld of %lld against server…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prüfe %lld von %lld gegen den Server…"
+          }
+        }
+      }
+    },
+    "Choose Person": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Person wählen"
+          }
+        }
+      }
+    },
+    "Choose a longer time range or another album.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle einen längeren Zeitraum oder ein anderes Album."
+          }
+        }
+      }
+    },
+    "Cinema Look: Deep dark 2.39:1 frame — set subtitles under Text.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cinema Look: Tiefdunkler 2,39:1-Rahmen – Untertitel unter „Text“ festlegen."
           }
         }
       }
@@ -967,6 +1277,56 @@
           "stringUnit": {
             "state": "translated",
             "value": "Schließen"
+          }
+        }
+      }
+    },
+    "Close Without Deleting": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ohne Löschen schließen"
+          }
+        }
+      }
+    },
+    "Collect favorites & sort out": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Favoriten sammeln & aussortieren"
+          }
+        }
+      }
+    },
+    "Color Theme · %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Farbthema · %@"
+          }
+        }
+      }
+    },
+    "Colorway": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Farbschema"
+          }
+        }
+      }
+    },
+    "Colorway & App Icon": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Farbschema & App-Icon"
           }
         }
       }
@@ -1011,12 +1371,32 @@
         }
       }
     },
+    "Connection": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbindung"
+          }
+        }
+      }
+    },
     "Continue": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Weiter"
+          }
+        }
+      }
+    },
+    "Continue Anyway": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trotzdem fortfahren"
           }
         }
       }
@@ -1041,12 +1421,92 @@
         }
       }
     },
+    "Copy Image": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bild kopieren"
+          }
+        }
+      }
+    },
+    "Copy Link": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link kopieren"
+          }
+        }
+      }
+    },
+    "Copy coordinates": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koordinaten kopieren"
+          }
+        }
+      }
+    },
+    "Coral": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koralle"
+          }
+        }
+      }
+    },
+    "Couldn't load %@ from the server: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%1$@“ konnte nicht vom Server geladen werden: %2$@"
+          }
+        }
+      }
+    },
+    "Couldn't load people: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personen konnten nicht geladen werden: %@"
+          }
+        }
+      }
+    },
     "Couldn't load the album from the server: %@": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Album konnte nicht vom Server geladen werden: %@"
+          }
+        }
+      }
+    },
+    "Couldn’t Add to Link": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konnte nicht zum Link hinzufügen"
+          }
+        }
+      }
+    },
+    "Couldn’t Create Link": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link konnte nicht erstellt werden"
           }
         }
       }
@@ -1101,6 +1561,56 @@
         }
       }
     },
+    "Create": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erstellen"
+          }
+        }
+      }
+    },
+    "Create Bento": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bento erstellen"
+          }
+        }
+      }
+    },
+    "Create Immich Link…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Immich-Link erstellen …"
+          }
+        }
+      }
+    },
+    "Create Link": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link erstellen"
+          }
+        }
+      }
+    },
+    "Create Link…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link erstellen …"
+          }
+        }
+      }
+    },
     "Create a key in Immich": {
       "localizations": {
         "de": {
@@ -1111,12 +1621,142 @@
         }
       }
     },
+    "Create a link first to add items to it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erstelle zuerst einen Link, um Elemente hinzuzufügen."
+          }
+        }
+      }
+    },
+    "Create albums for uploaded folders": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hochgeladene Ordner als Alben anlegen"
+          }
+        }
+      }
+    },
+    "Creates a link on your Immich server without downloading files.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erstellt einen Link auf deinem Immich-Server, ohne Dateien herunterzuladen."
+          }
+        }
+      }
+    },
+    "Crop": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildausschnitt"
+          }
+        }
+      }
+    },
+    "Crop · Photo %lld": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildausschnitt · Foto %lld"
+          }
+        }
+      }
+    },
+    "Date": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datum"
+          }
+        }
+      }
+    },
+    "Date Scroller": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datumsleiste"
+          }
+        }
+      }
+    },
+    "Days": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tage"
+          }
+        }
+      }
+    },
     "Delete": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Löschen"
+          }
+        }
+      }
+    },
+    "Denim": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeans"
+          }
+        }
+      }
+    },
+    "Description": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beschreibung"
+          }
+        }
+      }
+    },
+    "Differs from previous pin": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abweichend vom bisherigen Pin"
+          }
+        }
+      }
+    },
+    "Disable": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deaktivieren"
+          }
+        }
+      }
+    },
+    "Display": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Darstellung"
           }
         }
       }
@@ -1141,6 +1781,26 @@
         }
       }
     },
+    "Double tap to toggle HDR display for this photo.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doppeltippen, um die HDR-Darstellung für dieses Foto umzuschalten."
+          }
+        }
+      }
+    },
+    "Download Log": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ladeprotokoll"
+          }
+        }
+      }
+    },
     "Download Now": {
       "localizations": {
         "de": {
@@ -1151,12 +1811,42 @@
         }
       }
     },
+    "Drag & pinch to crop": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ziehen & zoomen zum Zuschneiden"
+          }
+        }
+      }
+    },
+    "EXIF Data (Camera, Aperture, ISO)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EXIF-Daten (Kamera, Blende, ISO)"
+          }
+        }
+      }
+    },
     "Email": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "E-Mail"
+          }
+        }
+      }
+    },
+    "End Selection": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auswahl beenden"
           }
         }
       }
@@ -1201,12 +1891,42 @@
         }
       }
     },
+    "Everything Backed Up": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alles gesichert"
+          }
+        }
+      }
+    },
     "Explore": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Entdecken"
+          }
+        }
+      }
+    },
+    "FAVORITE": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FAVORIT"
+          }
+        }
+      }
+    },
+    "Favorite": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Favorit"
           }
         }
       }
@@ -1251,6 +1971,36 @@
         }
       }
     },
+    "Favorites, recent days, people and albums you keep on this iPhone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Favoriten, letzte Tage, Personen und Alben, die du auf dem iPhone behältst."
+          }
+        }
+      }
+    },
+    "Files App & iMessage": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dateien-App & iMessage"
+          }
+        }
+      }
+    },
+    "Find New Photos on This iPhone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neue Fotos auf diesem iPhone finden"
+          }
+        }
+      }
+    },
     "Find People (≈ %lld MB)": {
       "localizations": {
         "de": {
@@ -1267,6 +2017,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Schnell gefunden"
+          }
+        }
+      }
+    },
+    "First Tab": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erster Reiter"
+          }
+        }
+      }
+    },
+    "Format": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Format"
           }
         }
       }
@@ -1291,6 +2061,96 @@
         }
       }
     },
+    "Grain: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Körnung: %@"
+          }
+        }
+      }
+    },
+    "Graphite": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Graphit"
+          }
+        }
+      }
+    },
+    "HDR / SDR comparison": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HDR-/SDR-Vergleich"
+          }
+        }
+      }
+    },
+    "HDR Photos (EDR)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HDR-Fotos (EDR)"
+          }
+        }
+      }
+    },
+    "Helps identify the shared link later.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hilft, den geteilten Link später wiederzuerkennen."
+          }
+        }
+      }
+    },
+    "Hero Photo (★ 1)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hero-Foto (★ 1)"
+          }
+        }
+      }
+    },
+    "Host": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host"
+          }
+        }
+      }
+    },
+    "Hostname mismatch: Certificate does not match %@.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hostname stimmt nicht überein: Zertifikat passt nicht zu %@."
+          }
+        }
+      }
+    },
+    "How": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wie"
+          }
+        }
+      }
+    },
     "How do I get a key?": {
       "localizations": {
         "de": {
@@ -1311,12 +2171,302 @@
         }
       }
     },
+    "Import & Files": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import & Dateien"
+          }
+        }
+      }
+    },
+    "Import & Integration": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import & Integration"
+          }
+        }
+      }
+    },
+    "Import from Apple Photos": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus Apple Fotos importieren"
+          }
+        }
+      }
+    },
+    "Index active": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Index aktiv"
+          }
+        }
+      }
+    },
+    "Index error: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indexfehler: %@"
+          }
+        }
+      }
+    },
+    "Indexing %@ / %@…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indiziere %1$@ / %2$@…"
+          }
+        }
+      }
+    },
+    "Indexing %@…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indiziere %@…"
+          }
+        }
+      }
+    },
+    "Info": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Info"
+          }
+        }
+      }
+    },
+    "Integrates your Immich library and upload folder into the iOS Files app and shares your sign-in with the iMessage extension.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bindet deine Immich-Mediathek samt Upload-Ordner in die iOS-Dateien-App ein und teilt die Anmeldung mit der iMessage-Erweiterung."
+          }
+        }
+      }
+    },
+    "Integrates your Immich library into the iOS Files app and shares your sign-in with the iMessage extension. Uploads require an API key with upload permission.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bindet deine Immich-Mediathek in die iOS-Dateien-App ein und teilt die Anmeldung mit der iMessage-Erweiterung. Für Uploads braucht der API-Schlüssel Upload-Rechte."
+          }
+        }
+      }
+    },
+    "Issuer": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aussteller"
+          }
+        }
+      }
+    },
+    "Italy": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Italien"
+          }
+        }
+      }
+    },
+    "KEEP": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "BEHALTEN"
+          }
+        }
+      }
+    },
+    "Keep": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Behalten"
+          }
+        }
+      }
+    },
     "Keep Offline": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Offline speichern"
+          }
+        }
+      }
+    },
+    "Keep still when swiping": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Blättern still"
+          }
+        }
+      }
+    },
+    "LIVE OFF": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LIVE AUS"
+          }
+        }
+      }
+    },
+    "Last %lld Days": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzte %lld Tage"
+          }
+        }
+      }
+    },
+    "Last 14 Days": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzte 14 Tage"
+          }
+        }
+      }
+    },
+    "Last 30 Days": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzte 30 Tage"
+          }
+        }
+      }
+    },
+    "Last 7 Days": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzte 7 Tage"
+          }
+        }
+      }
+    },
+    "Library & Storage": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mediathek & Speicher"
+          }
+        }
+      }
+    },
+    "Library Only": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Mediathek"
+          }
+        }
+      }
+    },
+    "Limited Photo Access": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eingeschränkter Fotozugriff"
+          }
+        }
+      }
+    },
+    "Link Created": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link erstellt"
+          }
+        }
+      }
+    },
+    "Live Photo Options": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live-Photo-Optionen"
+          }
+        }
+      }
+    },
+    "Live Photos off": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Photos aus"
+          }
+        }
+      }
+    },
+    "Live Photos on": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Photos an"
+          }
+        }
+      }
+    },
+    "Loaded in This Order": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In dieser Reihenfolge geladen"
+          }
+        }
+      }
+    },
+    "Loading Apple Photos…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Fotos werden geladen…"
           }
         }
       }
@@ -1337,6 +2487,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Favoriten werden geladen …"
+          }
+        }
+      }
+    },
+    "Loading photos from the last 30 days…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotos der letzten 30 Tage werden geladen…"
           }
         }
       }
@@ -1381,6 +2541,156 @@
         }
       }
     },
+    "Local People & Places Index": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lokaler Personen- & Orte-Index"
+          }
+        }
+      }
+    },
+    "Local Search Index": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lokaler Suchindex"
+          }
+        }
+      }
+    },
+    "Location": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ort"
+          }
+        }
+      }
+    },
+    "Look": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look"
+          }
+        }
+      }
+    },
+    "Make Hero": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zum Hero machen"
+          }
+        }
+      }
+    },
+    "Manage Selection": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auswahl verwalten"
+          }
+        }
+      }
+    },
+    "Map": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Karte"
+          }
+        }
+      }
+    },
+    "Mark for Trash": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für Papierkorb vormerken"
+          }
+        }
+      }
+    },
+    "Marked Photos Remaining": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorgemerkte Fotos nicht gelöscht"
+          }
+        }
+      }
+    },
+    "Marked for Trash": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für Papierkorb vorgemerkt"
+          }
+        }
+      }
+    },
+    "Match App Icon": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App-Icon anpassen"
+          }
+        }
+      }
+    },
+    "More Actions": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weitere Aktionen"
+          }
+        }
+      }
+    },
+    "Most Photos": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Häufigkeit"
+          }
+        }
+      }
+    },
+    "Move %lld Photos to Trash": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Fotos in den Papierkorb legen"
+          }
+        }
+      }
+    },
+    "Move 1 Photo to Trash": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 Foto in den Papierkorb legen"
+          }
+        }
+      }
+    },
     "Move to Trash": {
       "localizations": {
         "de": {
@@ -1401,12 +2711,32 @@
         }
       }
     },
+    "Mute": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ton aus"
+          }
+        }
+      }
+    },
     "My Albums": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Meine Alben"
+          }
+        }
+      }
+    },
+    "Name": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
           }
         }
       }
@@ -1421,12 +2751,52 @@
         }
       }
     },
+    "Navigation & Grid": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Navigation & Raster"
+          }
+        }
+      }
+    },
+    "New on This iPhone…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neu auf diesem iPhone…"
+          }
+        }
+      }
+    },
+    "Newest first. “Resolution” is the time spent finding out which photos belong to your sources, before the first file loads.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neueste zuerst. „Auflösung“ ist die Zeit, bis feststeht, welche Fotos zu deinen Quellen gehören – noch bevor die erste Datei lädt."
+          }
+        }
+      }
+    },
     "Next Photo": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Nächstes Bild"
+          }
+        }
+      }
+    },
+    "No Access to Apple Photos": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Zugriff auf Apple Fotos"
           }
         }
       }
@@ -1461,12 +2831,32 @@
         }
       }
     },
+    "No Links": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Links"
+          }
+        }
+      }
+    },
     "No Photos": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Keine Fotos"
+          }
+        }
+      }
+    },
+    "No Photos Found": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Fotos gefunden"
           }
         }
       }
@@ -1551,12 +2941,72 @@
         }
       }
     },
+    "No details available offline": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Details offline verfügbar"
+          }
+        }
+      }
+    },
+    "No location data": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Ortsdaten"
+          }
+        }
+      }
+    },
+    "No people found": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Personen gefunden"
+          }
+        }
+      }
+    },
     "No photos in the offline cache for this album.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Keine Fotos im Offline-Cache für dieses Album."
+          }
+        }
+      }
+    },
+    "No photos of this person are saved yet.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Von dieser Person sind noch keine Fotos gespeichert."
+          }
+        }
+      }
+    },
+    "No photos taken in this period yet.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In diesem Zeitraum wurden noch keine Fotos aufgenommen."
+          }
+        }
+      }
+    },
+    "No runs recorded yet.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch keine Läufe aufgezeichnet."
           }
         }
       }
@@ -1611,6 +3061,16 @@
         }
       }
     },
+    "Not built yet.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch nicht aufgebaut."
+          }
+        }
+      }
+    },
     "Not enough free space for this choice.": {
       "localizations": {
         "de": {
@@ -1641,12 +3101,42 @@
         }
       }
     },
+    "Nothing uploaded": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nichts hochgeladen"
+          }
+        }
+      }
+    },
+    "Now": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jetzt"
+          }
+        }
+      }
+    },
     "OK": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "OK"
+          }
+        }
+      }
+    },
+    "Off": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus"
           }
         }
       }
@@ -1681,6 +3171,26 @@
         }
       }
     },
+    "Offline · photos from the last %lld days": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline · Fotos der letzten %lld Tage"
+          }
+        }
+      }
+    },
+    "Offline · saved content": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline · gespeicherte Inhalte"
+          }
+        }
+      }
+    },
     "Offline · showing saved data": {
       "localizations": {
         "de": {
@@ -1701,6 +3211,26 @@
         }
       }
     },
+    "On": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein"
+          }
+        }
+      }
+    },
+    "On Cellular Connection": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Über Mobilfunk verbunden"
+          }
+        }
+      }
+    },
     "On This iPhone": {
       "localizations": {
         "de": {
@@ -1717,6 +3247,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nur Videos in diesem Album"
+          }
+        }
+      }
+    },
+    "Only photos with location data": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Fotos mit Ortsangabe"
           }
         }
       }
@@ -1751,12 +3291,62 @@
         }
       }
     },
+    "Open Settings": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen öffnen"
+          }
+        }
+      }
+    },
     "Open Source Licenses": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Open-Source-Lizenzen"
+          }
+        }
+      }
+    },
+    "Open Studio": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Studio öffnen"
+          }
+        }
+      }
+    },
+    "Open in Files": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Dateien öffnen"
+          }
+        }
+      }
+    },
+    "Open in Maps": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Karten öffnen"
+          }
+        }
+      }
+    },
+    "Optional description": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optionale Beschreibung"
           }
         }
       }
@@ -1841,6 +3431,36 @@
         }
       }
     },
+    "Peach": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pfirsich"
+          }
+        }
+      }
+    },
+    "Pending Uploads": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wartende Uploads"
+          }
+        }
+      }
+    },
+    "Pending uploads in Files": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausstehende Uploads in Dateien"
+          }
+        }
+      }
+    },
     "People": {
       "localizations": {
         "de": {
@@ -1851,12 +3471,72 @@
         }
       }
     },
+    "Person": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Person"
+          }
+        }
+      }
+    },
+    "Person…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Person …"
+          }
+        }
+      }
+    },
     "Photo": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Foto"
+          }
+        }
+      }
+    },
+    "Photo %lld selected": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foto %lld ausgewählt"
+          }
+        }
+      }
+    },
+    "Photo Studio": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foto-Studio"
+          }
+        }
+      }
+    },
+    "Photo location": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aufnahmeort"
+          }
+        }
+      }
+    },
+    "Photo removed · Undo": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foto entfernt · Rückgängig"
           }
         }
       }
@@ -1881,12 +3561,32 @@
         }
       }
     },
-    "Only photos with location data": {
+    "Photos you took in the last days stay on this iPhone and are replaced automatically as new ones arrive. Photos from shared albums are not included.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nur Fotos mit Ortsangabe"
+            "value": "Fotos der letzten Tage bleiben auf diesem iPhone und werden automatisch durch neue ersetzt. Fotos aus geteilten Alben sind nicht dabei."
+          }
+        }
+      }
+    },
+    "Pick Photos Manually": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotos manuell wählen"
+          }
+        }
+      }
+    },
+    "Pick Photos…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotos auswählen…"
           }
         }
       }
@@ -1907,6 +3607,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Orte & Filter"
+          }
+        }
+      }
+    },
+    "Places Catalog": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orte-Katalog"
           }
         }
       }
@@ -1941,12 +3651,62 @@
         }
       }
     },
+    "Play Live Photo": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Photo abspielen"
+          }
+        }
+      }
+    },
+    "Play Live Photos when swiping": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Photos beim Blättern abspielen"
+          }
+        }
+      }
+    },
     "Play Video": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Video abspielen"
+          }
+        }
+      }
+    },
+    "Play briefly when swiping": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Blättern kurz anspielen"
+          }
+        }
+      }
+    },
+    "Playback": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wiedergabe"
+          }
+        }
+      }
+    },
+    "Playback Position": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wiedergabeposition"
           }
         }
       }
@@ -1961,6 +3721,16 @@
         }
       }
     },
+    "Plays a brief preview for Live Photos and enables HDR display. For Immich v4 HDR previews (including RAW), set the server preview format to JPEG or JPEG XL instead of WebP.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spielt eine kurze Vorschau für Live Photos ab und aktiviert die HDR-Darstellung. Für HDR-Vorschauen unter Immich v4 (inkl. RAW) auf dem Server das Vorschauformat JPEG oder JPEG XL statt WebP wählen."
+          }
+        }
+      }
+    },
     "Pocket Album needs Immich 3.2 or later. This server runs %@.": {
       "localizations": {
         "de": {
@@ -1971,12 +3741,32 @@
         }
       }
     },
+    "Pocket Album reads your photos to check which ones are already on your server and uploads byte-exact originals. Nothing in Apple Photos is changed or deleted.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pocket Album liest deine Fotos, prüft, welche schon auf deinem Server liegen, und lädt die Originale byte-identisch hoch. In Apple Fotos wird nichts geändert oder gelöscht."
+          }
+        }
+      }
+    },
     "Pocket Album signs in once, creates its own key with exactly the permissions you chose, and forgets your password.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Pocket Album meldet sich einmal an, legt einen eigenen Key mit genau den gewählten Rechten an und vergisst dein Passwort."
+          }
+        }
+      }
+    },
+    "Preparing upload…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload wird vorbereitet…"
           }
         }
       }
@@ -2021,12 +3811,62 @@
         }
       }
     },
+    "Quartz Date ('YY MM DD)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quarzdatum ('YY MM DD)"
+          }
+        }
+      }
+    },
+    "Rebuild Search Index": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suchindex neu aufbauen"
+          }
+        }
+      }
+    },
+    "Recent Days": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzte Tage"
+          }
+        }
+      }
+    },
+    "Recent Photos": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzte Fotos"
+          }
+        }
+      }
+    },
     "Recent Searches": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Zuletzt gesucht"
+          }
+        }
+      }
+    },
+    "Reconnect": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut verbinden"
           }
         }
       }
@@ -2111,6 +3951,166 @@
         }
       }
     },
+    "Remove from This iPhone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vom iPhone entfernen"
+          }
+        }
+      }
+    },
+    "Remove from trash selection": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus der Papierkorb-Auswahl entfernen"
+          }
+        }
+      }
+    },
+    "Remove pending uploads?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausstehende Uploads entfernen?"
+          }
+        }
+      }
+    },
+    "Remove “%@” from this iPhone?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@“ vom iPhone entfernen?"
+          }
+        }
+      }
+    },
+    "Reset": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zurücksetzen"
+          }
+        }
+      }
+    },
+    "Reset Details": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details zurücksetzen"
+          }
+        }
+      }
+    },
+    "Review 30 Days": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 Tage sichten"
+          }
+        }
+      }
+    },
+    "Review Again": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nochmal durchsehen"
+          }
+        }
+      }
+    },
+    "Review Marked Photos": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorgemerkte Fotos prüfen"
+          }
+        }
+      }
+    },
+    "Rome": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rom"
+          }
+        }
+      }
+    },
+    "Running Now": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Läuft gerade"
+          }
+        }
+      }
+    },
+    "SHA-256 Fingerprint": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SHA-256-Fingerabdruck"
+          }
+        }
+      }
+    },
+    "SKIP": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WEITER"
+          }
+        }
+      }
+    },
+    "Save": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sichern"
+          }
+        }
+      }
+    },
+    "Save as File…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als Datei sichern …"
+          }
+        }
+      }
+    },
+    "Search & Places": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche & Orte"
+          }
+        }
+      }
+    },
     "Search Albums": {
       "localizations": {
         "de": {
@@ -2141,12 +4141,42 @@
         }
       }
     },
+    "Select Photos to Upload": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotos zum Hochladen wählen"
+          }
+        }
+      }
+    },
+    "Self-signed": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selbstsigniert"
+          }
+        }
+      }
+    },
     "Server": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Server"
+          }
+        }
+      }
+    },
+    "Server Certificate": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server-Zertifikat"
           }
         }
       }
@@ -2171,6 +4201,36 @@
         }
       }
     },
+    "Sets the launch tab, shows the fast date scrollbar in grids, and plays a brief preview for Live Photos.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legt den Startreiter fest, zeigt die schnelle Datumsleiste in Rastern und spielt eine kurze Vorschau für Live Photos."
+          }
+        }
+      }
+    },
+    "Sets the launch tab, shows the fast date scrollbar in grids, plays a brief preview for Live Photos, and enables HDR display. For Immich v4 HDR previews (including RAW), set the server preview format to JPEG or JPEG XL instead of WebP.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legt den Start-Reiter fest, zeigt die schnelle Datumsleiste in Rastern, spielt eine kurze Vorschau für Live Photos ab und aktiviert die HDR-Darstellung. Für HDR-Vorschauen unter Immich v4 (inkl. RAW) auf dem Server JPEG oder JPEG XL statt WebP wählen."
+          }
+        }
+      }
+    },
+    "Sets which tab appears first in the tab bar and opens on launch.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legt fest, welcher Reiter im Balken ganz links steht und beim Start aufgeht."
+          }
+        }
+      }
+    },
     "Settings": {
       "localizations": {
         "de": {
@@ -2187,6 +4247,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Teilen"
+          }
+        }
+      }
+    },
+    "Share Link": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link teilen"
           }
         }
       }
@@ -2211,6 +4281,16 @@
         }
       }
     },
+    "Show Already Uploaded": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bereits gesicherte zeigen"
+          }
+        }
+      }
+    },
     "Show Intro Again": {
       "localizations": {
         "de": {
@@ -2221,12 +4301,42 @@
         }
       }
     },
+    "Show Metadata": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metadaten anzeigen"
+          }
+        }
+      }
+    },
+    "Show in Files App": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Dateien-App anzeigen"
+          }
+        }
+      }
+    },
     "Showing the 1,000 best matches.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Es werden die 1.000 besten Treffer gezeigt."
+          }
+        }
+      }
+    },
+    "Shuffle Look": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look würfeln"
           }
         }
       }
@@ -2341,6 +4451,26 @@
         }
       }
     },
+    "Sort Out": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aussortieren"
+          }
+        }
+      }
+    },
+    "Sources at the top are on this iPhone first. Drag to change the order.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Was oben steht, ist zuerst auf dem iPhone. Zum Ändern der Reihenfolge ziehen."
+          }
+        }
+      }
+    },
     "Start Slideshow": {
       "localizations": {
         "de": {
@@ -2401,12 +4531,102 @@
         }
       }
     },
+    "Still disabled in the Files app: Open Files → Browse → Edit and enable Pocket Album.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Dateien-App noch deaktiviert: Öffne „Dateien“ → Durchsuchen → Bearbeiten und aktiviere „Pocket Album“."
+          }
+        }
+      }
+    },
     "Stop Playback": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Wiedergabe beenden"
+          }
+        }
+      }
+    },
+    "Style": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stil"
+          }
+        }
+      }
+    },
+    "Subject": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Betreff (Subject)"
+          }
+        }
+      }
+    },
+    "Subtitle / Film Line": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Untertitel / Filmzeile"
+          }
+        }
+      }
+    },
+    "TRASH": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PAPIERKORB"
+          }
+        }
+      }
+    },
+    "Tap a photo to remove it from the trash selection.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tippe auf ein Foto, um die Vormerkung aufzuheben."
+          }
+        }
+      }
+    },
+    "Tap for options · Drag to reorder": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tippen für Optionen · Ziehen zum Sortieren"
+          }
+        }
+      }
+    },
+    "Tap second photo to swap": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zweites Foto zum Tauschen tippen"
+          }
+        }
+      }
+    },
+    "Tap selects new hero photo · Drag to reorder": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tippen wählt neues Hero-Foto · Ziehen zum Sortieren"
           }
         }
       }
@@ -2421,12 +4641,42 @@
         }
       }
     },
+    "Target Album": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ziel-Album"
+          }
+        }
+      }
+    },
+    "Text": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text"
+          }
+        }
+      }
+    },
     "The address you open Immich with in the browser.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Die Adresse, mit der du Immich im Browser öffnest."
+          }
+        }
+      }
+    },
+    "The connection to %@ uses a certificate that iOS does not automatically trust. Compare the SHA-256 fingerprint with your server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Verbindung zu %@ verwendet ein Zertifikat, dem iOS nicht automatisch vertraut. Vergleiche den SHA-256-Fingerabdruck mit deinem Server."
           }
         }
       }
@@ -2461,12 +4711,52 @@
         }
       }
     },
+    "The local index speeds up people, city and year chips for large libraries and offline use.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der lokale Index beschleunigt Personen-, Orts- und Jahres-Chips bei großen Mediatheken und im Offline-Betrieb."
+          }
+        }
+      }
+    },
     "The photo moves to the server’s trash and can be restored there. Nothing is permanently deleted here.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Das Foto wandert in den Papierkorb des Servers und lässt sich dort wiederherstellen. Endgültig gelöscht wird hier nichts."
+          }
+        }
+      }
+    },
+    "The photos stay on the server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Fotos bleiben auf dem Server."
+          }
+        }
+      }
+    },
+    "The selected item will be added to the chosen link.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das ausgewählte Element wird zum gewählten Link hinzugefügt."
+          }
+        }
+      }
+    },
+    "The selected items will be added to the chosen link.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die ausgewählten Elemente werden zum gewählten Link hinzugefügt."
           }
         }
       }
@@ -2521,12 +4811,12 @@
         }
       }
     },
-    "You have no photos of your own yet. Photos shared with you are under Albums.": {
+    "The server returned an invalid shared link URL.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Du hast noch keine eigenen Fotos. Fotos, die andere mit dir teilen, findest du unter Alben."
+            "value": "Der Server hat eine ungültige Link-URL zurückgegeben."
           }
         }
       }
@@ -2611,16 +4901,6 @@
         }
       }
     },
-    "This person no longer exists on the server. Remove it to free up space.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Diese Person gibt es auf dem Server nicht mehr. Entferne sie, um Platz freizugeben."
-          }
-        }
-      }
-    },
     "This doesn’t look like an Immich server.": {
       "localizations": {
         "de": {
@@ -2637,6 +4917,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Diesem Key fehlt das Recht album.read."
+          }
+        }
+      }
+    },
+    "This person no longer exists on the server. Remove it to free up space.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Person gibt es auf dem Server nicht mehr. Entferne sie, um Platz freizugeben."
           }
         }
       }
@@ -2671,12 +4961,82 @@
         }
       }
     },
+    "Time Range": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeitraum"
+          }
+        }
+      }
+    },
+    "Title": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel"
+          }
+        }
+      }
+    },
+    "Title (e.g. Sushi Night)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel (z. B. Sushi Night)"
+          }
+        }
+      }
+    },
+    "Title Behind Subject (Depth)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel hinter Motiv (Tiefe)"
+          }
+        }
+      }
+    },
+    "To keep people offline, the API key needs the “person.read” permission.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um Personen offline zu speichern, braucht der API-Schlüssel das Recht „person.read“."
+          }
+        }
+      }
+    },
     "To sign in again, you’ll need the server address and API key.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Zum erneuten Anmelden brauchst du Server-Adresse und API-Schlüssel wieder."
+          }
+        }
+      }
+    },
+    "Toggle %@ visibility": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sichtbarkeit von %@ umschalten"
+          }
+        }
+      }
+    },
+    "Trust & Reconnect": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vertrauen & erneut verbinden"
           }
         }
       }
@@ -2691,6 +5051,26 @@
         }
       }
     },
+    "Turquoise": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Türkis"
+          }
+        }
+      }
+    },
+    "Undo": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rückgängig"
+          }
+        }
+      }
+    },
     "Unknown": {
       "localizations": {
         "de": {
@@ -2701,12 +5081,152 @@
         }
       }
     },
+    "Unmute": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ton an"
+          }
+        }
+      }
+    },
+    "Updating index (%@)…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktualisiere Index (%@)…"
+          }
+        }
+      }
+    },
+    "Upload %lld Items": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Elemente hochladen"
+          }
+        }
+      }
+    },
+    "Upload Anyway": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trotzdem hochladen"
+          }
+        }
+      }
+    },
+    "Upload folder in Files": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload-Ordner in Dateien"
+          }
+        }
+      }
+    },
+    "Upload on Wi-Fi only": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur über WLAN hochladen"
+          }
+        }
+      }
+    },
+    "Uploaded": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesichert"
+          }
+        }
+      }
+    },
+    "Uploading %lld of %lld: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lade %lld von %lld hoch: %@"
+          }
+        }
+      }
+    },
+    "Uploading %lld of %lld…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lade %lld von %lld hoch…"
+          }
+        }
+      }
+    },
     "Use an API key instead": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Stattdessen API-Key verwenden"
+          }
+        }
+      }
+    },
+    "Used by Offline Photos": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Belegt durch Offline-Fotos"
+          }
+        }
+      }
+    },
+    "Validity": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gültigkeit"
+          }
+        }
+      }
+    },
+    "Variant": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Variante"
+          }
+        }
+      }
+    },
+    "Variant %lld of %lld": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Variante %lld von %lld"
+          }
+        }
+      }
+    },
+    "Verify Server Certificate": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server-Zertifikat prüfen"
           }
         }
       }
@@ -2781,12 +5301,42 @@
         }
       }
     },
+    "Visitors": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Besucher"
+          }
+        }
+      }
+    },
     "Waiting for Wi-Fi.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Wartet auf WLAN."
+          }
+        }
+      }
+    },
+    "Warnings": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warnungen"
+          }
+        }
+      }
+    },
+    "Warns before uploading selected Apple Photos over cellular connections.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warnt vor dem Hochladen ausgewählter Apple-Fotos über Mobilfunk."
           }
         }
       }
@@ -2801,12 +5351,72 @@
         }
       }
     },
+    "When": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wann"
+          }
+        }
+      }
+    },
+    "Where": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wo"
+          }
+        }
+      }
+    },
     "Where’s your server?": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Wo ist dein Server?"
+          }
+        }
+      }
+    },
+    "Wi-Fi only is enabled for Apple Photos imports. Upload the selected items over cellular anyway?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für den Apple-Fotos-Import ist „Nur über WLAN“ aktiv. Ausgewählte Elemente trotzdem über Mobilfunk hochladen?"
+          }
+        }
+      }
+    },
+    "Wi-Fi only is enabled. Upload the selected items over cellular anyway?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Nur über WLAN“ ist aktiv. Ausgewählte Elemente trotzdem über Mobilfunk hochladen?"
+          }
+        }
+      }
+    },
+    "With Text": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit Text"
+          }
+        }
+      }
+    },
+    "Without Text": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ohne Text"
           }
         }
       }
@@ -2831,12 +5441,32 @@
         }
       }
     },
+    "You have no photos of your own yet. Photos shared with you are under Albums.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du hast noch keine eigenen Fotos. Fotos, die andere mit dir teilen, findest du unter Alben."
+          }
+        }
+      }
+    },
     "Your API key": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Dein API-Key"
+          }
+        }
+      }
+    },
+    "Your API key doesn’t allow this action.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein API-Schlüssel erlaubt diese Aktion nicht."
           }
         }
       }
@@ -2867,6 +5497,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Alles bereit"
+          }
+        }
+      }
+    },
+    "already offline": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "bereits offline"
           }
         }
       }
@@ -2978,2296 +5618,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "≈ %@"
-          }
-        }
-      }
-    },
-    "%lld days": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld Tage"
-          }
-        }
-      }
-    },
-    "Couldn't load %@ from the server: %@": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "„%1$@“ konnte nicht vom Server geladen werden: %2$@"
-          }
-        }
-      }
-    },
-    "Last %lld Days": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Letzte %lld Tage"
-          }
-        }
-      }
-    },
-    "No photos taken in this period yet.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In diesem Zeitraum wurden noch keine Fotos aufgenommen."
-          }
-        }
-      }
-    },
-    "Off": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aus"
-          }
-        }
-      }
-    },
-    "Photos you took in the last days stay on this iPhone and are replaced automatically as new ones arrive. Photos from shared albums are not included.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fotos der letzten Tage bleiben auf diesem iPhone und werden automatisch durch neue ersetzt. Fotos aus geteilten Alben sind nicht dabei."
-          }
-        }
-      }
-    },
-    "Recent Days": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Letzte Tage"
-          }
-        }
-      }
-    },
-    "Recent Photos": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Letzte Fotos"
-          }
-        }
-      }
-    },
-    "Offline · photos from the last %lld days": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Offline · Fotos der letzten %lld Tage"
-          }
-        }
-      }
-    },
-    "Review 30 Days": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "30 Tage sichten"
-          }
-        }
-      }
-    },
-    "Sort Out": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aussortieren"
-          }
-        }
-      }
-    },
-    "FAVORITE": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FAVORIT"
-          }
-        }
-      }
-    },
-    "SKIP": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WEITER"
-          }
-        }
-      }
-    },
-    "KEEP": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "BEHALTEN"
-          }
-        }
-      }
-    },
-    "TRASH": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PAPIERKORB"
-          }
-        }
-      }
-    },
-    "Favorite": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Favorit"
-          }
-        }
-      }
-    },
-    "Keep": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Behalten"
-          }
-        }
-      }
-    },
-    "Mark for Trash": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Für Papierkorb vormerken"
-          }
-        }
-      }
-    },
-    "Undo": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rückgängig"
-          }
-        }
-      }
-    },
-    "Loading photos from the last 30 days…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fotos der letzten 30 Tage werden geladen…"
-          }
-        }
-      }
-    },
-    "All Caught Up": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alles durchgesehen"
-          }
-        }
-      }
-    },
-    "All unrated photos from the last 30 days have been reviewed.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alle unbewerteten Fotos der letzten 30 Tage wurden durchgesehen."
-          }
-        }
-      }
-    },
-    "All photos from the last 30 days have been reviewed.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alle Fotos der letzten 30 Tage wurden durchgesehen."
-          }
-        }
-      }
-    },
-    "Review Again": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nochmal durchsehen"
-          }
-        }
-      }
-    },
-    "Review Marked Photos": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vorgemerkte Fotos prüfen"
-          }
-        }
-      }
-    },
-    "Marked for Trash": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Für Papierkorb vorgemerkt"
-          }
-        }
-      }
-    },
-    "Tap a photo to remove it from the trash selection.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tippe auf ein Foto, um die Vormerkung aufzuheben."
-          }
-        }
-      }
-    },
-    "Remove from trash selection": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aus der Papierkorb-Auswahl entfernen"
-          }
-        }
-      }
-    },
-    "Marked Photos Remaining": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vorgemerkte Fotos nicht gelöscht"
-          }
-        }
-      }
-    },
-    "Close Without Deleting": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ohne Löschen schließen"
-          }
-        }
-      }
-    },
-    "Your API key doesn’t allow this action.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dein API-Schlüssel erlaubt diese Aktion nicht."
-          }
-        }
-      }
-    },
-    "Move 1 Photo to Trash": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 Foto in den Papierkorb legen"
-          }
-        }
-      }
-    },
-    "Move %lld Photos to Trash": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld Fotos in den Papierkorb legen"
-          }
-        }
-      }
-    },
-    "1 photo is still marked for trash. What would you like to do?": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 Foto ist noch für den Papierkorb vorgemerkt. Was möchtest du tun?"
-          }
-        }
-      }
-    },
-    "%lld photos are still marked for trash. What would you like to do?": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld Fotos sind noch für den Papierkorb vorgemerkt. Was möchtest du tun?"
-          }
-        }
-      }
-    },
-    "%lld marked": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld vorgemerkt"
-          }
-        }
-      }
-    },
-    "First Tab": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erster Reiter"
-          }
-        }
-      }
-    },
-    "Sets which tab appears first in the tab bar and opens on launch.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Legt fest, welcher Reiter im Balken ganz links steht und beim Start aufgeht."
-          }
-        }
-      }
-    },
-    "Shuffle Look": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Look würfeln"
-          }
-        }
-      }
-    },
-    "4:5 Slides Count": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Anzahl 4:5-Slides"
-          }
-        }
-      }
-    },
-    "Account & Server": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Konto & Server"
-          }
-        }
-      }
-    },
-    "Add to Link": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zu Link hinzufügen"
-          }
-        }
-      }
-    },
-    "Add to Link…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zu Link hinzufügen …"
-          }
-        }
-      }
-    },
-    "Added to Link": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zu Link hinzugefügt"
-          }
-        }
-      }
-    },
-    "AirPlay and Audio Output": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AirPlay und Audioausgabe"
-          }
-        }
-      }
-    },
-    "Allow Download": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download erlauben"
-          }
-        }
-      }
-    },
-    "Anyone with this link can view the added items.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jeder mit diesem Link kann die hinzugefügten Elemente ansehen."
-          }
-        }
-      }
-    },
-    "Anyone with this link can view the selected items.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jeder mit diesem Link kann die ausgewählten Elemente ansehen."
-          }
-        }
-      }
-    },
-    "Aspect Ratio": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Seitenverhältnis"
-          }
-        }
-      }
-    },
-    "At least 1 photo": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mindestens 1 Foto"
-          }
-        }
-      }
-    },
-    "Auto-play when swiping is off because Reduce Motion is enabled.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatisches Abspielen beim Blättern ist aus, weil „Bewegung reduzieren“ aktiv ist."
-          }
-        }
-      }
-    },
-    "Bento & Studio": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bento & Studio"
-          }
-        }
-      }
-    },
-    "Certificate Details": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zertifikatdetails"
-          }
-        }
-      }
-    },
-    "Certificate has changed": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zertifikat hat sich geändert"
-          }
-        }
-      }
-    },
-    "Certificate has expired": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zertifikat ist abgelaufen"
-          }
-        }
-      }
-    },
-    "Cinema Look: Deep dark 2.39:1 frame — set subtitles under Text.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cinema Look: Tiefdunkler 2,39:1-Rahmen – Untertitel unter „Text“ festlegen."
-          }
-        }
-      }
-    },
-    "Collect favorites & sort out": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Favoriten sammeln & aussortieren"
-          }
-        }
-      }
-    },
-    "Color Theme · %@": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Farbthema · %@"
-          }
-        }
-      }
-    },
-    "Continue Anyway": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trotzdem fortfahren"
-          }
-        }
-      }
-    },
-    "Copy Image": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bild kopieren"
-          }
-        }
-      }
-    },
-    "Copy Link": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Link kopieren"
-          }
-        }
-      }
-    },
-    "Copy coordinates": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koordinaten kopieren"
-          }
-        }
-      }
-    },
-    "Couldn’t Add to Link": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Konnte nicht zum Link hinzufügen"
-          }
-        }
-      }
-    },
-    "Couldn’t Create Link": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Link konnte nicht erstellt werden"
-          }
-        }
-      }
-    },
-    "Create": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erstellen"
-          }
-        }
-      }
-    },
-    "Create Bento": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bento erstellen"
-          }
-        }
-      }
-    },
-    "Create Immich Link…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Immich-Link erstellen …"
-          }
-        }
-      }
-    },
-    "Create Link": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Link erstellen"
-          }
-        }
-      }
-    },
-    "Create Link…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Link erstellen …"
-          }
-        }
-      }
-    },
-    "Create a link first to add items to it.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erstelle zuerst einen Link, um Elemente hinzuzufügen."
-          }
-        }
-      }
-    },
-    "Create albums for uploaded folders": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hochgeladene Ordner als Alben anlegen"
-          }
-        }
-      }
-    },
-    "Creates a link on your Immich server without downloading files.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erstellt einen Link auf deinem Immich-Server, ohne Dateien herunterzuladen."
-          }
-        }
-      }
-    },
-    "Crop": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bildausschnitt"
-          }
-        }
-      }
-    },
-    "Crop · Photo %lld": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bildausschnitt · Foto %lld"
-          }
-        }
-      }
-    },
-    "Date": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Datum"
-          }
-        }
-      }
-    },
-    "Date Scroller": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Datumsleiste"
-          }
-        }
-      }
-    },
-    "Description": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Beschreibung"
-          }
-        }
-      }
-    },
-    "Differs from previous pin": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abweichend vom bisherigen Pin"
-          }
-        }
-      }
-    },
-    "Disable": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deaktivieren"
-          }
-        }
-      }
-    },
-    "Display": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Darstellung"
-          }
-        }
-      }
-    },
-    "Download Log": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ladeprotokoll"
-          }
-        }
-      }
-    },
-    "Drag & pinch to crop": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ziehen & zoomen zum Zuschneiden"
-          }
-        }
-      }
-    },
-    "EXIF Data (Camera, Aperture, ISO)": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "EXIF-Daten (Kamera, Blende, ISO)"
-          }
-        }
-      }
-    },
-    "End Selection": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auswahl beenden"
-          }
-        }
-      }
-    },
-    "Files App & iMessage": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dateien-App & iMessage"
-          }
-        }
-      }
-    },
-    "Format": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Format"
-          }
-        }
-      }
-    },
-    "Grain: %@": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Körnung: %@"
-          }
-        }
-      }
-    },
-    "Helps identify the shared link later.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hilft, den geteilten Link später wiederzuerkennen."
-          }
-        }
-      }
-    },
-    "Hero Photo (★ 1)": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hero-Foto (★ 1)"
-          }
-        }
-      }
-    },
-    "Host": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Host"
-          }
-        }
-      }
-    },
-    "Hostname mismatch: Certificate does not match %@.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hostname stimmt nicht überein: Zertifikat passt nicht zu %@."
-          }
-        }
-      }
-    },
-    "How": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wie"
-          }
-        }
-      }
-    },
-    "Info": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Info"
-          }
-        }
-      }
-    },
-    "Integrates your Immich library and upload folder into the iOS Files app and shares your sign-in with the iMessage extension.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bindet deine Immich-Mediathek samt Upload-Ordner in die iOS-Dateien-App ein und teilt die Anmeldung mit der iMessage-Erweiterung."
-          }
-        }
-      }
-    },
-    "Integrates your Immich library into the iOS Files app and shares your sign-in with the iMessage extension. Uploads require an API key with upload permission.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bindet deine Immich-Mediathek in die iOS-Dateien-App ein und teilt die Anmeldung mit der iMessage-Erweiterung. Für Uploads braucht der API-Schlüssel Upload-Rechte."
-          }
-        }
-      }
-    },
-    "Issuer": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aussteller"
-          }
-        }
-      }
-    },
-    "Italy": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Italien"
-          }
-        }
-      }
-    },
-    "Keep still when swiping": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Beim Blättern still"
-          }
-        }
-      }
-    },
-    "LIVE OFF": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LIVE AUS"
-          }
-        }
-      }
-    },
-    "Link Created": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Link erstellt"
-          }
-        }
-      }
-    },
-    "Live Photo Options": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live-Photo-Optionen"
-          }
-        }
-      }
-    },
-    "Live Photos off": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live Photos aus"
-          }
-        }
-      }
-    },
-    "Live Photos on": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live Photos an"
-          }
-        }
-      }
-    },
-    "Location": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ort"
-          }
-        }
-      }
-    },
-    "Look": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Look"
-          }
-        }
-      }
-    },
-    "Make Hero": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zum Hero machen"
-          }
-        }
-      }
-    },
-    "Map": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Karte"
-          }
-        }
-      }
-    },
-    "More Actions": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Weitere Aktionen"
-          }
-        }
-      }
-    },
-    "Mute": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ton aus"
-          }
-        }
-      }
-    },
-    "Name": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Name"
-          }
-        }
-      }
-    },
-    "Newest first. “Resolution” is the time spent finding out which photos belong to your sources, before the first file loads.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Neueste zuerst. „Auflösung“ ist die Zeit, bis feststeht, welche Fotos zu deinen Quellen gehören – noch bevor die erste Datei lädt."
-          }
-        }
-      }
-    },
-    "No Links": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keine Links"
-          }
-        }
-      }
-    },
-    "No details available offline": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keine Details offline verfügbar"
-          }
-        }
-      }
-    },
-    "No location data": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keine Ortsdaten"
-          }
-        }
-      }
-    },
-    "No runs recorded yet.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Noch keine Läufe aufgezeichnet."
-          }
-        }
-      }
-    },
-    "Now": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jetzt"
-          }
-        }
-      }
-    },
-    "Open Studio": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Studio öffnen"
-          }
-        }
-      }
-    },
-    "Open in Files": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In Dateien öffnen"
-          }
-        }
-      }
-    },
-    "Open in Maps": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In Karten öffnen"
-          }
-        }
-      }
-    },
-    "Optional description": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optionale Beschreibung"
-          }
-        }
-      }
-    },
-    "Pending Uploads": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wartende Uploads"
-          }
-        }
-      }
-    },
-    "Pending uploads in Files": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ausstehende Uploads in Dateien"
-          }
-        }
-      }
-    },
-    "Photo Studio": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Foto-Studio"
-          }
-        }
-      }
-    },
-    "Photo %lld selected": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Foto %lld ausgewählt"
-          }
-        }
-      }
-    },
-    "Photo location": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aufnahmeort"
-          }
-        }
-      }
-    },
-    "Photo removed · Undo": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Foto entfernt · Rückgängig"
-          }
-        }
-      }
-    },
-    "Play Live Photo": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live Photo abspielen"
-          }
-        }
-      }
-    },
-    "Play Live Photos when swiping": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live Photos beim Blättern abspielen"
-          }
-        }
-      }
-    },
-    "Play briefly when swiping": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Beim Blättern kurz anspielen"
-          }
-        }
-      }
-    },
-    "Playback Position": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wiedergabeposition"
-          }
-        }
-      }
-    },
-    "Quartz Date ('YY MM DD)": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quarzdatum ('YY MM DD)"
-          }
-        }
-      }
-    },
-    "Remove pending uploads?": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ausstehende Uploads entfernen?"
-          }
-        }
-      }
-    },
-    "Reset": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zurücksetzen"
-          }
-        }
-      }
-    },
-    "Reset Details": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Details zurücksetzen"
-          }
-        }
-      }
-    },
-    "Rome": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rom"
-          }
-        }
-      }
-    },
-    "Running Now": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Läuft gerade"
-          }
-        }
-      }
-    },
-    "SHA-256 Fingerprint": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SHA-256-Fingerabdruck"
-          }
-        }
-      }
-    },
-    "Save": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sichern"
-          }
-        }
-      }
-    },
-    "Save as File…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Als Datei sichern …"
-          }
-        }
-      }
-    },
-    "Self-signed": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selbstsigniert"
-          }
-        }
-      }
-    },
-    "Server Certificate": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Server-Zertifikat"
-          }
-        }
-      }
-    },
-    "Sets the launch tab, shows the fast date scrollbar in grids, and plays a brief preview for Live Photos.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Legt den Startreiter fest, zeigt die schnelle Datumsleiste in Rastern und spielt eine kurze Vorschau für Live Photos."
-          }
-        }
-      }
-    },
-    "Share Link": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Link teilen"
-          }
-        }
-      }
-    },
-    "Show Metadata": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Metadaten anzeigen"
-          }
-        }
-      }
-    },
-    "Show in Files App": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In Dateien-App anzeigen"
-          }
-        }
-      }
-    },
-    "Still disabled in the Files app: Open Files → Browse → Edit and enable Pocket Album.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In der Dateien-App noch deaktiviert: Öffne „Dateien“ → Durchsuchen → Bearbeiten und aktiviere „Pocket Album“."
-          }
-        }
-      }
-    },
-    "Style": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stil"
-          }
-        }
-      }
-    },
-    "Subject": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Betreff (Subject)"
-          }
-        }
-      }
-    },
-    "Subtitle / Film Line": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Untertitel / Filmzeile"
-          }
-        }
-      }
-    },
-    "Tap for options · Drag to reorder": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tippen für Optionen · Ziehen zum Sortieren"
-          }
-        }
-      }
-    },
-    "Tap second photo to swap": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zweites Foto zum Tauschen tippen"
-          }
-        }
-      }
-    },
-    "Tap selects new hero photo · Drag to reorder": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tippen wählt neues Hero-Foto · Ziehen zum Sortieren"
-          }
-        }
-      }
-    },
-    "Text": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text"
-          }
-        }
-      }
-    },
-    "The connection to %@ uses a certificate that iOS does not automatically trust. Compare the SHA-256 fingerprint with your server.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Die Verbindung zu %@ verwendet ein Zertifikat, dem iOS nicht automatisch vertraut. Vergleiche den SHA-256-Fingerabdruck mit deinem Server."
-          }
-        }
-      }
-    },
-    "The selected item will be added to the chosen link.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Das ausgewählte Element wird zum gewählten Link hinzugefügt."
-          }
-        }
-      }
-    },
-    "The selected items will be added to the chosen link.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Die ausgewählten Elemente werden zum gewählten Link hinzugefügt."
-          }
-        }
-      }
-    },
-    "The server returned an invalid shared link URL.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Der Server hat eine ungültige Link-URL zurückgegeben."
-          }
-        }
-      }
-    },
-    "Title": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Titel"
-          }
-        }
-      }
-    },
-    "Title (e.g. Sushi Night)": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Titel (z. B. Sushi Night)"
-          }
-        }
-      }
-    },
-    "Title Behind Subject (Depth)": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Titel hinter Motiv (Tiefe)"
-          }
-        }
-      }
-    },
-    "Toggle %@ visibility": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sichtbarkeit von %@ umschalten"
-          }
-        }
-      }
-    },
-    "Trust & Reconnect": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vertrauen & erneut verbinden"
-          }
-        }
-      }
-    },
-    "Unmute": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ton an"
-          }
-        }
-      }
-    },
-    "Upload folder in Files": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Upload-Ordner in Dateien"
-          }
-        }
-      }
-    },
-    "Validity": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gültigkeit"
-          }
-        }
-      }
-    },
-    "Variant": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Variante"
-          }
-        }
-      }
-    },
-    "Variant %lld of %lld": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Variante %lld von %lld"
-          }
-        }
-      }
-    },
-    "Verify Server Certificate": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Server-Zertifikat prüfen"
-          }
-        }
-      }
-    },
-    "Visitors": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Besucher"
-          }
-        }
-      }
-    },
-    "Warnings": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Warnungen"
-          }
-        }
-      }
-    },
-    "When": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wann"
-          }
-        }
-      }
-    },
-    "Where": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wo"
-          }
-        }
-      }
-    },
-    "With Text": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mit Text"
-          }
-        }
-      }
-    },
-    "Without Text": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ohne Text"
-          }
-        }
-      }
-    },
-    "%lld file(s) in the Files app are still waiting to upload. Disabling will remove them from the Files location.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In der Dateien-App warten noch %lld Datei(en) auf den Upload. Beim Deaktivieren werden sie aus dem Dateien-Bereich entfernt."
-          }
-        }
-      }
-    },
-    "%lld file(s) in the Files app are still waiting to upload. Signing out will remove them from the Files location.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In der Dateien-App warten noch %lld Datei(en) auf den Upload. Beim Abmelden werden sie aus dem Dateien-Bereich entfernt."
-          }
-        }
-      }
-    },
-    "%lld Slides": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld Slides"
-          }
-        }
-      }
-    },
-    "%lld Slides (4:5)": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld Slides (4:5)"
-          }
-        }
-      }
-    },
-    "%@ (self-signed)": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ (selbstsigniert)"
-          }
-        }
-      }
-    },
-    "%@ · Grain: %@ — details under Look": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ · Körnung: %@ – Details unter Look"
-          }
-        }
-      }
-    },
-    "Last 7 Days": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Letzte 7 Tage"
-          }
-        }
-      }
-    },
-    "Last 14 Days": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Letzte 14 Tage"
-          }
-        }
-      }
-    },
-    "Last 30 Days": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Letzte 30 Tage"
-          }
-        }
-      }
-    },
-    "All Photos": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alle Fotos"
-          }
-        }
-      }
-    },
-    "%lld uploaded": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld hochgeladen"
-          }
-        }
-      }
-    },
-    "%lld already on server": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld schon auf dem Server"
-          }
-        }
-      }
-    },
-    "Cancelled": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abgebrochen"
-          }
-        }
-      }
-    },
-    "Nothing uploaded": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nichts hochgeladen"
-          }
-        }
-      }
-    },
-    "Cancelling upload…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Upload wird abgebrochen…"
-          }
-        }
-      }
-    },
-    "Preparing upload…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Upload wird vorbereitet…"
-          }
-        }
-      }
-    },
-    "Uploading %lld of %lld: %@": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lade %lld von %lld hoch: %@"
-          }
-        }
-      }
-    },
-    "Uploading %lld of %lld…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lade %lld von %lld hoch…"
-          }
-        }
-      }
-    },
-    "On Cellular Connection": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Über Mobilfunk verbunden"
-          }
-        }
-      }
-    },
-    "Upload Anyway": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trotzdem hochladen"
-          }
-        }
-      }
-    },
-    "Wi-Fi only is enabled for Apple Photos imports. Upload the selected items over cellular anyway?": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Für den Apple-Fotos-Import ist „Nur über WLAN“ aktiv. Ausgewählte Elemente trotzdem über Mobilfunk hochladen?"
-          }
-        }
-      }
-    },
-    "Apple Photos Import": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple-Fotos-Import"
-          }
-        }
-      }
-    },
-    "Wi-Fi only is enabled. Upload the selected items over cellular anyway?": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "„Nur über WLAN“ ist aktiv. Ausgewählte Elemente trotzdem über Mobilfunk hochladen?"
-          }
-        }
-      }
-    },
-    "Find New Photos on This iPhone": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Neue Fotos auf diesem iPhone finden"
-          }
-        }
-      }
-    },
-    "Pocket Album reads your photos to check which ones are already on your server and uploads byte-exact originals. Nothing in Apple Photos is changed or deleted.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pocket Album liest deine Fotos, prüft, welche schon auf deinem Server liegen, und lädt die Originale byte-identisch hoch. In Apple Fotos wird nichts geändert oder gelöscht."
-          }
-        }
-      }
-    },
-    "Allow Photo Access": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fotozugriff erlauben"
-          }
-        }
-      }
-    },
-    "Pick Photos Manually": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fotos manuell wählen"
-          }
-        }
-      }
-    },
-    "No Access to Apple Photos": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kein Zugriff auf Apple Fotos"
-          }
-        }
-      }
-    },
-    "Allow photo access in Settings, or pick individual photos manually without full access.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erlaube den Fotozugriff in den Einstellungen oder wähle einzelne Fotos manuell ohne Vollzugriff aus."
-          }
-        }
-      }
-    },
-    "Open Settings": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Einstellungen öffnen"
-          }
-        }
-      }
-    },
-    "Limited Photo Access": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eingeschränkter Fotozugriff"
-          }
-        }
-      }
-    },
-    "Manage Selection": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auswahl verwalten"
-          }
-        }
-      }
-    },
-    "Time Range": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeitraum"
-          }
-        }
-      }
-    },
-    "Apple Photos Albums": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple-Fotos-Alben"
-          }
-        }
-      }
-    },
-    "Uploaded": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gesichert"
-          }
-        }
-      }
-    },
-    "All New": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alle neuen"
-          }
-        }
-      }
-    },
-    "Loading Apple Photos…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple Fotos werden geladen…"
-          }
-        }
-      }
-    },
-    "Checking %lld of %lld against server…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prüfe %lld von %lld gegen den Server…"
-          }
-        }
-      }
-    },
-    "%lld new": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld neu"
-          }
-        }
-      }
-    },
-    "%lld in iCloud": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld in iCloud"
-          }
-        }
-      }
-    },
-    "Everything Backed Up": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alles gesichert"
-          }
-        }
-      }
-    },
-    "All %lld items in this selection are already on your server.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alle %lld Elemente dieser Auswahl sind schon auf deinem Server."
-          }
-        }
-      }
-    },
-    "Show Already Uploaded": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bereits gesicherte zeigen"
-          }
-        }
-      }
-    },
-    "No Photos Found": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keine Fotos gefunden"
-          }
-        }
-      }
-    },
-    "Choose a longer time range or another album.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wähle einen längeren Zeitraum oder ein anderes Album."
-          }
-        }
-      }
-    },
-    "Target Album": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ziel-Album"
-          }
-        }
-      }
-    },
-    "Library Only": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nur Mediathek"
-          }
-        }
-      }
-    },
-    "Upload on Wi-Fi only": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nur über WLAN hochladen"
-          }
-        }
-      }
-    },
-    "Select Photos to Upload": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fotos zum Hochladen wählen"
-          }
-        }
-      }
-    },
-    "Upload %lld Items": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld Elemente hochladen"
-          }
-        }
-      }
-    },
-    "Pick Photos…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fotos auswählen…"
-          }
-        }
-      }
-    },
-    "New on This iPhone…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Neu auf diesem iPhone…"
-          }
-        }
-      }
-    },
-    "Import from Apple Photos": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aus Apple Fotos importieren"
-          }
-        }
-      }
-    },
-    "Add from Apple Photos": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aus Apple Fotos hinzufügen"
-          }
-        }
-      }
-    },
-    "Warns before uploading selected Apple Photos over cellular connections.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Warnt vor dem Hochladen ausgewählter Apple-Fotos über Mobilfunk."
           }
         }
       }

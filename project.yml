@@ -260,7 +260,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum
         BUNDLE_ID_PREFIX: com.example
         MARKETING_VERSION: "0.11.0"
-        CURRENT_PROJECT_VERSION: "37"
+        CURRENT_PROJECT_VERSION: "38"
         # NO: Mit YES überschreibt Xcode CFBundleName aus der Info.plist mit
         # PRODUCT_NAME („ImmichPhone"). Alle Schlüssel stehen oben unter `info:`.
         GENERATE_INFOPLIST_FILE: NO
@@ -339,7 +339,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum.fileprovider
         BUNDLE_ID_PREFIX: com.example
         MARKETING_VERSION: "0.11.0"
-        CURRENT_PROJECT_VERSION: "37"
+        CURRENT_PROJECT_VERSION: "38"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/PocketAlbumFileProvider/Info.plist
         CODE_SIGN_ENTITLEMENTS: Sources/PocketAlbumFileProvider/PocketAlbumFileProvider.entitlements
@@ -414,7 +414,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).pocketalbum.messages
         BUNDLE_ID_PREFIX: com.example
         MARKETING_VERSION: "0.11.0"
-        CURRENT_PROJECT_VERSION: "37"
+        CURRENT_PROJECT_VERSION: "38"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/PocketAlbumMessages/Info.plist
         CODE_SIGN_ENTITLEMENTS: Sources/PocketAlbumMessages/PocketAlbumMessages.entitlements

@@ -63,8 +63,9 @@ final class AssetRepository {
         await gridMutationChain?.value
     }
 
-    /// Raw API fallback pagination state
-    var currentPage = 1
+    /// Raw API fallback pagination state (opaker Keyset-/Offset-Cursor)
+    var nextCursor: String? = nil
+    private var seenAPICursors = Set<String>()
     var apiAssets: [Asset] = []
 
     init(apiClient: ImmichAPIClient, gridIndex: GridIndexStore = .shared) {
@@ -312,10 +313,11 @@ final class AssetRepository {
     // MARK: - API Fallback
     func loadFromAPI() async throws {
         apiAssets = []
-        currentPage = 1
+        nextCursor = nil
+        seenAPICursors.removeAll()
         hasMore = true
 
-        let page = try await apiClient.searchAssets(page: currentPage, size: 200)
+        let page = try await apiClient.searchAssets(cursor: nil, size: 200)
         apiAssets = page.items ?? []
         cachedAssets = apiAssets
         isLocalPagingEnabled = false
@@ -323,20 +325,28 @@ final class AssetRepository {
         localVisibleTotal = apiAssets.count
         recomputeDerivedArrays()
         totalCount = localVisibleTotal
-        hasMore = page.nextPage != nil && !(page.nextPage?.isEmpty ?? true)
+        let next = page.nextCursor.flatMap { $0.isEmpty ? nil : $0 }
+        nextCursor = next
+        hasMore = next != nil
     }
 
     func loadNextPageFromAPI() async throws {
-        guard hasMore else { return }
-        currentPage += 1
+        guard hasMore, let cursor = nextCursor, seenAPICursors.insert(cursor).inserted else {
+            hasMore = false
+            return
+        }
 
-        let page = try await apiClient.searchAssets(page: currentPage, size: 200)
+        let page = try await apiClient.searchAssets(cursor: cursor, size: 200)
         let items = page.items ?? []
         apiAssets.append(contentsOf: items)
         cachedAssets = apiAssets
         totalCount = apiAssets.count
-        if page.nextPage == nil || page.nextPage?.isEmpty == true {
+        let next = page.nextCursor.flatMap { $0.isEmpty ? nil : $0 }
+        if items.isEmpty || next == nil || seenAPICursors.contains(next!) {
+            nextCursor = nil
             hasMore = false
+        } else {
+            nextCursor = next
         }
     }
 

@@ -63,6 +63,18 @@ struct PhoneSuchZerlegungTests {
         #expect(e.auswahl.nurFavoriten)
     }
 
+    @Test("Unbewertet / unrated setzt nurUnbewertet ohne Restwort im Freitext")
+    func unbewertet() {
+        let de = PhoneSuchZerlegung.zerlege("unbewertet Rome", katalog: katalog)
+        #expect(de.auswahl.nurUnbewertet == true)
+        #expect(de.auswahl.stadt == "Rome")
+        #expect(de.auswahl.freitext.isEmpty)
+
+        let en = PhoneSuchZerlegung.zerlege("Unrated", katalog: katalog)
+        #expect(en.auswahl.nurUnbewertet == true)
+        #expect(en.auswahl.freitext.isEmpty)
+    }
+
     @Test("Versteckte und unbenannte Personen stehen nicht im Katalog")
     func katalogPersonen() {
         let versteckt = Person(id: "v", name: "Vera", birthDate: nil, thumbnailPath: nil, isHidden: true, isFavorite: false, assetCount: 5)

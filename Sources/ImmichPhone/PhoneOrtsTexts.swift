@@ -11,6 +11,7 @@ enum PhoneOrtsTexts {
     static let entfernen = String(localized: "Remove from Recent Searches")
     static let bildsucheGrenze = String(localized: "Showing the 1,000 best matches.")
     static let favoriten = String(localized: "Favorites")
+    static let unbewertet = String(localized: "Unrated")
     static func suchenNach(_ text: String) -> String { String(localized: "Search for “\(text)”") }
     static func typ(_ typ: AssetType) -> String {
         typ == .video ? String(localized: "Videos") : String(localized: "Photos")
@@ -27,6 +28,7 @@ enum PhoneOrtsTexts {
         teile += a.personen.map { namen[$0] ?? $0 }
         if let typ = a.typ { teile.append(Self.typ(typ)) }
         if a.nurFavoriten { teile.append(favoriten) }
+        if a.nurUnbewertet { teile.append(unbewertet) }
         if !a.freitext.isEmpty { teile.append("“\(a.freitext)”") }
         return teile.joined(separator: " · ")
     }

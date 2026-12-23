@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 // MARK: - RFC 9651 Structured Headers Helpers
 
@@ -43,7 +44,8 @@ enum RFC9651 {
         fileModifiedAt: String,
         isFavorite: Bool? = nil,
         visibility: String? = nil,
-        livePhotoVideoId: String? = nil
+        livePhotoVideoId: String? = nil,
+        iCloudId: String? = nil
     ) -> String {
         var entries: [String] = [
             "original-file-name=\(stringOrDisplayString(originalFileName))",
@@ -58,6 +60,9 @@ enum RFC9651 {
         }
         if let livePhotoVideoId, !livePhotoVideoId.isEmpty {
             entries.append("live-photo-video-id=\(stringOrDisplayString(livePhotoVideoId))")
+        }
+        if let iCloudId, !iCloudId.isEmpty {
+            entries.append("i-cloud-id=\(stringOrDisplayString(iCloudId))")
         }
         return entries.joined(separator: ", ")
     }
@@ -115,26 +120,38 @@ struct ResumableUploadClient: Sendable {
     static let defaultChunkSize: Int = 16 * 1024 * 1024
     static let interopVersion = "6"
 
+    /// Merkt sich Server-Basis-URLs, die `/api/uploads` mit `404`/`405`/`501` abgelehnt haben
+    /// (z. B. Immich v3.x), damit große Uploads dort nicht wiederholt umsonst anklopfen.
+    private static let unsupportedServers = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
+    static func serverKey(for baseURL: URL) -> String {
+        var raw = baseURL.absoluteString.lowercased()
+        while raw.hasSuffix("/") {
+            raw.removeLast()
+        }
+        return raw
+    }
+
+    static func isKnownUnsupported(baseURL: URL) -> Bool {
+        let key = serverKey(for: baseURL)
+        return unsupportedServers.withLock { $0.contains(key) }
+    }
+
+    static func markUnsupported(baseURL: URL) {
+        let key = serverKey(for: baseURL)
+        unsupportedServers.withLock { _ = $0.insert(key) }
+    }
+
+    static func clearCapabilityCache() {
+        unsupportedServers.withLock { $0.removeAll() }
+    }
+
     let baseURL: URL
     let apiKey: String
     let sessionToken: String?
     let session: URLSession
     let chunkSize: Int
     let maxResyncAttempts: Int
-
-    init(
-        apiClient: ImmichAPIClient,
-        session: URLSession? = nil,
-        chunkSize: Int = ResumableUploadClient.defaultChunkSize,
-        maxResyncAttempts: Int = 3
-    ) {
-        self.baseURL = apiClient.baseURL
-        self.apiKey = apiClient.apiKey
-        self.sessionToken = apiClient.sessionToken
-        self.session = session ?? URLSession.mitSichererWeiterleitung(apiClient.sessionConfiguration)
-        self.chunkSize = max(1, chunkSize)
-        self.maxResyncAttempts = max(1, maxResyncAttempts)
-    }
 
     init(
         baseURL: URL,
@@ -160,8 +177,13 @@ struct ResumableUploadClient: Sendable {
         isFavorite: Bool? = nil,
         visibility: String? = nil,
         livePhotoVideoId: String? = nil,
+        iCloudId: String? = nil,
         onProgress: (@Sendable (_ bytesSent: Int64, _ expectedBytes: Int64) -> Void)? = nil
     ) async throws -> UploadResponse {
+        if Self.isKnownUnsupported(baseURL: baseURL) {
+            throw ResumableUploadError.unsupportedByServer
+        }
+
         let totalSize = try Self.fileSize(at: fileURL)
         guard totalSize > 0 else {
             throw ResumableUploadError.fileReadError
@@ -193,7 +215,8 @@ struct ResumableUploadClient: Sendable {
                 fileModifiedAt: fileModifiedAt,
                 isFavorite: isFavorite,
                 visibility: visibility,
-                livePhotoVideoId: livePhotoVideoId
+                livePhotoVideoId: livePhotoVideoId,
+                iCloudId: iCloudId
             ),
             forHTTPHeaderField: "x-immich-asset-data"
         )
@@ -227,6 +250,7 @@ struct ResumableUploadClient: Sendable {
                 onProgress: onProgress
             )
         case 404, 405, 501:
+            Self.markUnsupported(baseURL: baseURL)
             throw ResumableUploadError.unsupportedByServer
         default:
             let detail = ImmichValidationError.parse(from: startData)

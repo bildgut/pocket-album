@@ -207,7 +207,7 @@ struct PhoneAlbumGridView: View {
         }
         .buttonStyle(.plain)
         .deferredContextMenu {
-            if connection.keyRechte.darf(KeyRechte.albumUpdate) && !connection.state.isOffline {
+            if connection.state.supportsImmichV4 && connection.keyRechte.darf(KeyRechte.albumUpdate) && !connection.state.isOffline {
                 Button {
                     Task {
                         do {

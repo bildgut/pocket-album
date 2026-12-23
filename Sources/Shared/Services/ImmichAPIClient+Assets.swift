@@ -63,51 +63,27 @@ extension ImmichAPIClient {
     /// Eine Seite der ganzen Mediathek (ohne Papierkorb), mit EXIF — für den
     /// Sync-Sweep, das Nachladen im Raster und die EXIF-Reparatur.
     ///
-    /// Seit Immich v3.2 über die strukturierte Suche; die Seitennummer übersetzt
-    /// ``pagedSearch(filter:page:size:withExif:)``. Dieselben Standards wie die alte
-    /// flache Suche: nur `trashedAt: null`, keine Sichtbarkeitsbedingung (die alte nahm
-    /// alles außer `locked`).
-    func searchAssets(page: Int = 1, size: Int = 200) async throws -> AssetPage {
+    /// Nutzt die strukturierte Suche mit opakem Cursor (`cursor: nil` für die erste Seite).
+    /// Dadurch funktionieren v3.2–v3.4 Offset-Cursors und v4.0.0 Keyset-Cursors nahtlos.
+    func searchAssets(cursor: String? = nil, size: Int = 200) async throws -> AssetPage {
         var filter = SearchFilter()
         filter.trashedAt = .isNull
-        return try await pagedSearch(filter: filter, page: page, size: size, withExif: true)
+        return try await cursorSearch(filter: filter, cursor: cursor, size: size, withExif: true)
     }
 
-    /// Eine Seite der strukturierten Suche nach Seitennummer, im Format der alten
-    /// flachen Suche (`nextPage` gesetzt, solange es weitergeht).
+    /// Eine Seite der strukturierten Suche mit opakem Cursor (`AssetPage.nextCursor`).
     ///
-    /// Der Cursor der neuen Form ist ein verpackter Offset (``SearchCursor``). Liefert
-    /// der Server einen anderen `nextCursor` als den für die nächste Seite erwarteten,
-    /// bricht der Abruf ab — sonst blätterte die Seitenlogik still an falscher Stelle
-    /// weiter, und der Sweep hielte fehlende Seiten für gelöschte Assets.
-    ///
-    /// Antworten ohne `nextCursor`, aber mit `nextPage` (Testattrappen der alten Form)
-    /// gelten weiter.
-    private func pagedSearch(filter: SearchFilter, page: Int, size: Int, withExif: Bool) async throws -> AssetPage {
+    /// Der Cursor wird bewusst nicht geparst oder umgerechnet: Immich v3.2–v3.4 liefern
+    /// Offset-Cursors, ab v4.0.0 Keyset-Cursors (und lehnen Offset-Cursors mit HTTP 400 ab).
+    private func cursorSearch(filter: SearchFilter, cursor: String?, size: Int, withExif: Bool) async throws -> AssetPage {
         let query = AssetSearchQuery(
             filter: filter,
             orderBy: SearchOrder(field: .fileCreatedAt, direction: .desc),
-            cursor: SearchCursor.forPage(page, size: size),
+            cursor: cursor,
             size: size,
             withExif: withExif
         )
-        let result = try await searchAssets(query: query)
-        let hasMore: Bool
-        if let next = result.nextCursor, !next.isEmpty {
-            guard next == SearchCursor.forOffset(page * size) else {
-                AppLogger.api.error("Suchcursor unerwartet: \(next, privacy: .public) statt Offset \(page * size)")
-                throw APIError.operationFailed("Der Server blättert anders als erwartet (Suchcursor). Abgleich abgebrochen.")
-            }
-            hasMore = true
-        } else {
-            hasMore = result.nextPage.map { !$0.isEmpty } ?? false
-        }
-        return AssetPage(
-            items: result.items,
-            count: result.count,
-            nextPage: hasMore ? String(page + 1) : nil,
-            nextCursor: result.nextCursor
-        )
+        return try await searchAssets(query: query)
     }
 
     /// Fetch archived assets using Immich v2.5+ timeline API.
@@ -296,10 +272,10 @@ extension ImmichAPIClient {
     ///
     /// Wie die alte flache Suche: `updatedAt >= updatedAfter` (`updatedAfter` war
     /// `>=`), `withDeleted: true` ⇒ keine Papierkorb-Bedingung, mit EXIF.
-    func searchAssets(updatedAfter: Date, page: Int = 1, size: Int = 1000) async throws -> AssetPage {
+    func searchAssets(updatedAfter: Date, cursor: String? = nil, size: Int = 1000) async throws -> AssetPage {
         var filter = SearchFilter()
         filter.updatedAt = .onOrAfter(updatedAfter)
-        return try await pagedSearch(filter: filter, page: page, size: size, withExif: true)
+        return try await cursorSearch(filter: filter, cursor: cursor, size: size, withExif: true)
     }
 
     /// Get asset counts from server statistics

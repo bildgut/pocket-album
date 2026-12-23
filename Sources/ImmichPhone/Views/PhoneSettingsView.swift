@@ -77,6 +77,9 @@ struct PhoneSettingsView: View {
     @AppStorage(PhoneImportEinstellungen.nurWLANKey, store: AppEnvironment.defaults)
     private var importNurWLAN = true
 
+    @AppStorage(HDRImageDecoder.enabledKey, store: AppEnvironment.defaults)
+    private var showHDR = true
+
     private var driveService: PhoneDriveService { PhoneDriveService.shared }
 
     private var status: PhoneServerStatus {
@@ -398,10 +401,15 @@ struct PhoneSettingsView: View {
                     set: { livePhotosStill = !$0 }
                 )
             )
+
+            Toggle(
+                String(localized: "HDR Photos (EDR)"),
+                isOn: $showHDR
+            )
         } header: {
             Text("Display")
         } footer: {
-            Text("Sets the launch tab, shows the fast date scrollbar in grids, and plays a brief preview for Live Photos.")
+            Text("Sets the launch tab, shows the fast date scrollbar in grids, plays a brief preview for Live Photos, and enables HDR display. For Immich v4 HDR previews (including RAW), set the server preview format to JPEG or JPEG XL instead of WebP.")
                 .font(.caption)
         }
     }

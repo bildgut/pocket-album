@@ -3,17 +3,22 @@ import Foundation
 extension ImmichAPIClient {
     // MARK: - Search
 
-    /// CLIP-Suche mit serverseitigem Filter, eine Anfrage (ab Server v3.2.0).
-    /// POST /api/search/smart   body: { "query": …, "filter": {…}, "size": … }
+    /// CLIP-Suche mit serverseitigem Filter und optionaler Cursor-Pagination
+    /// (`POST /api/search/smart`).
     ///
-    /// Die strukturierte Form blättert nicht — `size` (höchstens 1000) ist zugleich
-    /// der Deckel. CLIP kennt keine Trefferschwelle, die Wahl des Deckels steht deshalb
-    /// in ``SearchQueryPlanner/resultCap(for:)``. Die Chips übersetzt
-    /// ``ServerFilters/searchFilter``; beides lag früher hier, einmal doppelt.
-    func smartSearch(query: String, filter: SearchFilter, size: Int) async throws -> [Asset] {
+    /// Ab Immich v4.0.0 (#32458) liefert die Antwort einen opaken `nextCursor`.
+    /// Wenn `cursor == nil`, wird das Feld nicht kodiert — damit bleibt die Anfrage
+    /// 100 % kompatibel zu Immich v3.2–v3.4.
+    func smartSearchPage(
+        query: String,
+        filter: SearchFilter,
+        cursor: String? = nil,
+        size: Int
+    ) async throws -> AssetPage {
         struct Body: Encodable {
             let query: String
             let filter: SearchFilter
+            let cursor: String?
             let size: Int
         }
         let url = baseURL.appending(path: "api/search/smart")
@@ -21,20 +26,27 @@ extension ImmichAPIClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuthHeaders(to: &request)
-        request.httpBody = try jsonEncoder.encode(Body(query: query, filter: filter, size: min(max(size, 1), 1000)))
+        request.httpBody = try jsonEncoder.encode(
+            Body(query: query, filter: filter, cursor: cursor, size: min(max(size, 1), 1000))
+        )
 
         let (data, response) = try await performData(for: request, retryClass: .freely)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard statusCode == 200 else {
             if statusCode == 400 {
                 let detail = ImmichValidationError.parse(from: data) ?? String(decoding: data, as: UTF8.self)
-                AppLogger.api.error("smartSearch abgelehnt: \(detail, privacy: .public)")
+                AppLogger.api.error("smartSearchPage abgelehnt: \(detail, privacy: .public)")
             }
             throw APIError.httpError(statusCode)
         }
-        let items = try jsonDecoder.decode(AssetSearchResponse.self, from: data).assets.items ?? []
-        AppLogger.api.info("smartSearch '\(query)' + Filter: \(items.count) Treffer")
-        return items
+        let page = try jsonDecoder.decode(AssetSearchResponse.self, from: data).assets
+        AppLogger.api.info("smartSearchPage '\(query)' + Filter: \((page.items ?? []).count) Treffer, hasNext=\(page.nextCursor != nil)")
+        return page
+    }
+
+    /// CLIP-Suche mit serverseitigem Filter (erste Seite).
+    func smartSearch(query: String, filter: SearchFilter, size: Int) async throws -> [Asset] {
+        try await smartSearchPage(query: query, filter: filter, cursor: nil, size: size).items ?? []
     }
 
     /// Alle Treffer eines Filters als volle Assets, über alle Seiten (ab Server v3.2.0).
@@ -371,6 +383,8 @@ extension ImmichAPIClient {
         isFavorite: Bool? = nil
     ) async throws -> Person? {
         var body: [String: Any] = [:]
+        // Bewusst nicht pauschal als NSNull() senden, solange Immich v3.2–v3.4 unterstützt wird:
+        // `PersonUpdateDto.name` ist im v3.2-Zod-Schema noch nicht nullable (anders als `Album.description`).
         if let name { body["name"] = name }
         if let value = birthDate.jsonValue { body["birthDate"] = value }
         if let isHidden { body["isHidden"] = isHidden }
@@ -600,6 +614,8 @@ extension ImmichAPIClient {
         rating: Int? = nil
     ) async throws {
         var body: [String: Any] = [:]
+        // Bewusst nicht pauschal als NSNull() senden, solange Immich v3.2–v3.4 unterstützt wird:
+        // `UpdateAssetDto.description` ist im v3.2-Zod-Schema noch nicht nullable (anders als `Album.description`).
         if let description { body["description"] = description }
         if let dateTimeOriginal { body["dateTimeOriginal"] = dateTimeOriginal }
         if let rating { body["rating"] = rating }

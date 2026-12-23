@@ -51,6 +51,9 @@ struct PhoneOrtsFilterLeiste: View {
                     if auswahl.nurFavoriten {
                         EntfernChip(titel: PhoneOrtsTexts.favoriten, deaktiviert: istOffline) { entfernen(auswahl.mitFavoriten(false)) }
                     }
+                    if auswahl.nurUnbewertet {
+                        EntfernChip(titel: PhoneOrtsTexts.unbewertet, deaktiviert: istOffline) { entfernen(auswahl.mitUnbewertet(false)) }
+                    }
                     if !auswahl.freitext.isEmpty {
                         EntfernChip(titel: "“\(auswahl.freitext)”", deaktiviert: istOffline) { entfernen(auswahl.mitFreitext("")) }
                     }

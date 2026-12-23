@@ -40,9 +40,29 @@ enum FileSHA1Hasher {
     }
 }
 
+extension ResumableUploadClient {
+    init(
+        apiClient: ImmichAPIClient,
+        session: URLSession? = nil,
+        chunkSize: Int = ResumableUploadClient.defaultChunkSize,
+        maxResyncAttempts: Int = 3
+    ) {
+        self.init(
+            baseURL: apiClient.baseURL,
+            apiKey: apiClient.apiKey,
+            sessionToken: apiClient.sessionToken,
+            session: session ?? apiClient.uploadSession,
+            chunkSize: chunkSize,
+            maxResyncAttempts: maxResyncAttempts
+        )
+    }
+}
+
 extension ImmichAPIClient {
 
-    /// Lädt eine lokale Datei per gestreamtem `multipart/form-data`-Body an `POST /api/assets` hoch.
+    /// Lädt eine lokale Datei hoch — ab `resumableThresholdBytes` zuerst per
+    /// Resumable Upload (RUFH, Immich v4.0.0) mit automatischem Fallback auf
+    /// gestreamtes `multipart/form-data` (`POST /api/assets`).
     func uploadAsset(
         fileURL: URL,
         fileName: String,
@@ -50,8 +70,39 @@ extension ImmichAPIClient {
         fileModifiedAt: Date,
         isFavorite: Bool = false,
         livePhotoVideoId: String? = nil,
-        checksumHex: String? = nil
+        checksumHex: String? = nil,
+        iCloudId: String? = nil,
+        resumableThresholdBytes: Int64 = ResumableUploadClient.defaultThresholdBytes
     ) async throws -> ImmichUploadResult {
+        let fileSize = (try? ResumableUploadClient.fileSize(at: fileURL)) ?? 0
+        if fileSize >= resumableThresholdBytes, !ResumableUploadClient.isKnownUnsupported(baseURL: baseURL) {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let resumable = ResumableUploadClient(apiClient: self)
+            do {
+                let decoded = try await resumable.uploadFile(
+                    fileURL: fileURL,
+                    fileName: fileName,
+                    fileCreatedAt: formatter.string(from: fileCreatedAt),
+                    fileModifiedAt: formatter.string(from: fileModifiedAt),
+                    isFavorite: isFavorite,
+                    livePhotoVideoId: livePhotoVideoId,
+                    iCloudId: iCloudId
+                )
+                let normalizedStatus = decoded.status?.lowercased() ?? ""
+                let isDuplicate = normalizedStatus.contains("duplicate") || normalizedStatus.contains("exists")
+                return ImmichUploadResult(id: decoded.id, isDuplicate: isDuplicate, status: decoded.status)
+            } catch ResumableUploadError.unsupportedByServer {
+                // Nahtloser Fallback auf klassisches POST /api/assets
+            } catch ResumableUploadError.httpError(401, _) {
+                throw APIError.apiKeyRejected
+            } catch ResumableUploadError.httpError(403, _) {
+                throw APIError.apiKeyLacksPermission("asset.upload")
+            } catch ResumableUploadError.httpError(let code, _) {
+                throw APIError.httpError(code)
+            }
+        }
+
         let url = baseURL.appending(path: "api/assets")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

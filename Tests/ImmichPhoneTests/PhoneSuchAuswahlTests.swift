@@ -166,8 +166,23 @@ struct PhoneSuchAuswahlOhneLandTests {
 
     @Test("Codable für „Zuletzt gesucht“")
     func codable() throws {
-        let a = PhoneSuchAuswahl.land("Italy").mitJahr(2019).mitPerson("p").mitFreitext("Strand")
+        let a = PhoneSuchAuswahl.land("Italy").mitJahr(2019).mitPerson("p").mitFreitext("Strand").mitUnbewertet(true)
         let zurueck = try JSONDecoder().decode(PhoneSuchAuswahl.self, from: JSONEncoder().encode(a))
         #expect(zurueck == a)
+    }
+
+    @Test("Unbewertet setzt rating isNull, schließt geteilte Alben aus und ist Codable-abwärtskompatibel")
+    func unbewertet() throws {
+        let a = PhoneSuchAuswahl.leer.mitUnbewertet(true)
+        let f = a.searchFilter(geteilteAlben: ["alb-1"])
+        #expect(f.rating == .isNull)
+        #expect(f.albumIds == nil)
+        #expect(!a.istLeer)
+        #expect(!PhoneSuchAuswahl.land("Japan").mitUnbewertet(true).istNurLand)
+
+        let legacyJSON = Data(#"{"land":"Italy","personen":[],"nurFavoriten":false,"freitext":""}"#.utf8)
+        let decoded = try JSONDecoder().decode(PhoneSuchAuswahl.self, from: legacyJSON)
+        #expect(decoded.land == "Italy")
+        #expect(decoded.nurUnbewertet == false)
     }
 }

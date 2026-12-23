@@ -106,7 +106,7 @@ struct ZuletztOfflineLaufTests {
         let lauf = UUID().uuidString.prefix(8)
         let a = "a-\(lauf)", b = "b-\(lauf)", c3 = "c-\(lauf)"
         let mitschnitt = OrteMitschnitt()
-        let ersteSeite = seite([a, b], weiter: SearchCursor.forOffset(2))
+        let ersteSeite = seite([a, b], weiter: "keyset-cursor-2")
         let zweiteSeite = seite([c3], weiter: nil)
         OrteMockURLProtocol.registriere(host: host) { req, body in
             mitschnitt.merke(req, body)

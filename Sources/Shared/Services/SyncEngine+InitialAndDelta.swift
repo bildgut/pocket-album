@@ -34,14 +34,16 @@ extension SyncEngine {
             let stats = try await apiClient.getAssetStatistics()
             let expectedTotal = stats.total
             var totalSynced = 0
-            var page = 1
+            var cursor: String? = nil
+            var pageNumber = 1
+            var seenCursors = Set<String>()
 
             while true {
                 let pageStart = Date()
                 syncStatus = "Syncing \(totalSynced.formatted()) / \(expectedTotal.formatted()) assets…"
                 syncProgress = expectedTotal > 0 ? Double(totalSynced) / Double(expectedTotal) : 0
 
-                let assetPage = try await apiClient.searchAssets(page: page, size: 1000)
+                let assetPage = try await apiClient.searchAssets(cursor: cursor, size: 1000)
 
                 let items = assetPage.items ?? []
                 if items.isEmpty { break }
@@ -66,12 +68,17 @@ extension SyncEngine {
                 totalSynced += items.count
                 let archivedCount = items.filter { $0.isArchived }.count
                 let pageTime = String(format: "%.1f", Date().timeIntervalSince(pageStart))
-                AppLogger.sync.info("Page \(page): \(items.count) assets (\(archivedCount) archived) in \(pageTime)s (total: \(totalSynced))")
+                AppLogger.sync.info("Page \(pageNumber): \(items.count) assets (\(archivedCount) archived) in \(pageTime)s (total: \(totalSynced))")
 
-                if assetPage.nextPage == nil || assetPage.nextPage?.isEmpty == true {
+                let nextCursor = assetPage.nextCursor.flatMap { $0.isEmpty ? nil : $0 }
+                guard let nextCursor else {
                     break
                 }
-                page += 1
+                guard seenCursors.insert(nextCursor).inserted else {
+                    throw APIError.operationFailed("Die Suche lieferte denselben Cursor zweimal.")
+                }
+                cursor = nextCursor
+                pageNumber += 1
             }
 
             // Sync albums (owned)
@@ -289,10 +296,11 @@ extension SyncEngine {
             // regelmäßig mehrfach durch, ohne sich zu ändern.
             var processedCount = 0
             var updatedIds = Set<String>()
-            var page = 1
+            var cursor: String? = nil
+            var seenCursors = Set<String>()
 
             while true {
-                let assetPage = try await apiClient.searchAssets(updatedAfter: lastSync, page: page, size: 1000)
+                let assetPage = try await apiClient.searchAssets(updatedAfter: lastSync, cursor: cursor, size: 1000)
 
                 let items = assetPage.items ?? []
                 if items.isEmpty { break }
@@ -334,10 +342,14 @@ extension SyncEngine {
                 processedCount += pageProcessedCount
                 updatedIds.formUnion(pageUpdatedIds)
 
-                if assetPage.nextPage == nil || assetPage.nextPage?.isEmpty == true {
+                let nextCursor = assetPage.nextCursor.flatMap { $0.isEmpty ? nil : $0 }
+                guard let nextCursor else {
                     break
                 }
-                page += 1
+                guard seenCursors.insert(nextCursor).inserted else {
+                    throw APIError.operationFailed("Die Suche lieferte denselben Cursor zweimal.")
+                }
+                cursor = nextCursor
             }
 
             // Handle deletions.

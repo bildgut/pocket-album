@@ -31,10 +31,29 @@ struct PhoneSuchAuswahl: Hashable, Sendable, Codable {
     private(set) var zeitraum: Zeitraum?
     private(set) var typ: AssetType?
     private(set) var nurFavoriten = false
+    private(set) var nurUnbewertet = false
     /// Rest der Textsuche für die Bildsuche (CLIP). Getrimmt; leer = keine Bildsuche.
     private(set) var freitext = ""
 
     init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case land, stadt, region, jahr, personen, zeitraum, typ, nurFavoriten, nurUnbewertet, freitext
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        land = try c.decodeIfPresent(String.self, forKey: .land)
+        stadt = try c.decodeIfPresent(String.self, forKey: .stadt)
+        region = try c.decodeIfPresent(String.self, forKey: .region)
+        jahr = try c.decodeIfPresent(Int.self, forKey: .jahr)
+        personen = try c.decodeIfPresent([String].self, forKey: .personen) ?? []
+        zeitraum = try c.decodeIfPresent(Zeitraum.self, forKey: .zeitraum)
+        typ = try c.decodeIfPresent(AssetType.self, forKey: .typ)
+        nurFavoriten = try c.decodeIfPresent(Bool.self, forKey: .nurFavoriten) ?? false
+        nurUnbewertet = try c.decodeIfPresent(Bool.self, forKey: .nurUnbewertet) ?? false
+        freitext = try c.decodeIfPresent(String.self, forKey: .freitext) ?? ""
+    }
 
     static let leer = PhoneSuchAuswahl()
 
@@ -45,7 +64,7 @@ struct PhoneSuchAuswahl: Hashable, Sendable, Codable {
     /// Katalog zurückgeschrieben werden dürfen.
     var istNurLand: Bool {
         land != nil && stadt == nil && region == nil && jahr == nil && personen.isEmpty
-            && zeitraum == nil && typ == nil && !nurFavoriten && freitext.isEmpty
+            && zeitraum == nil && typ == nil && !nurFavoriten && !nurUnbewertet && freitext.isEmpty
     }
 
     static func land(_ name: String) -> PhoneSuchAuswahl {
@@ -78,6 +97,7 @@ struct PhoneSuchAuswahl: Hashable, Sendable, Codable {
     }
     func mitTyp(_ neu: AssetType?) -> PhoneSuchAuswahl { var a = self; a.typ = neu; return a }
     func mitFavoriten(_ neu: Bool) -> PhoneSuchAuswahl { var a = self; a.nurFavoriten = neu; return a }
+    func mitUnbewertet(_ neu: Bool) -> PhoneSuchAuswahl { var a = self; a.nurUnbewertet = neu; return a }
     func mitFreitext(_ text: String) -> PhoneSuchAuswahl {
         var a = self
         a.freitext = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -156,7 +176,7 @@ struct PhoneSuchAuswahl: Hashable, Sendable, Codable {
     ///   In einem geteilten Album hieße der Filter „was der andere mag".
     func searchFilter(type: AssetType? = nil, geteilteAlben: [String] = PhoneGeteilteAlben.aktuell) -> SearchFilter {
         let filter = eigenerFilter(type: type)
-        guard self != .leer, !nurFavoriten else { return filter }
+        guard self != .leer, !nurFavoriten, !nurUnbewertet else { return filter }
         return filter.mitGeteiltenAlben(geteilteAlben)
     }
 
@@ -175,6 +195,7 @@ struct PhoneSuchAuswahl: Hashable, Sendable, Codable {
         }
         if !personen.isEmpty { filter.personIds = .allOf(personen) }
         if nurFavoriten { filter.isFavorite = .equals(true) }
+        if nurUnbewertet { filter.rating = .isNull }
         return filter
     }
 

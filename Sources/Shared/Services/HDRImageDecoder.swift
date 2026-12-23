@@ -70,6 +70,12 @@ enum HDRImageDecoder {
            CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil {
             return true
         }
+        // Native HDR-JPEG-XL-Previews aus Immich v4.0.0 tragen CICP-Metadaten, füllen aber in ImageIO
+        // nicht immer einen ProfileName-String — daher immer über kCGImageSourceDecodeToHDR prüfen
+        // (SDR-JXLs landen anschließend direkt im sdrCache).
+        if (CGImageSourceGetType(source) as String?) == "public.jpeg-xl" {
+            return true
+        }
         let props = properties ?? (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
         if let depth = props?[kCGImagePropertyDepth] as? Int, depth > 8 {
             return true

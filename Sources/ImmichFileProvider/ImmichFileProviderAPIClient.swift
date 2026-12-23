@@ -692,17 +692,47 @@ actor ImmichFileProviderAPIClient: ImmichFileProviderUploading {
             let status: String?
         }
 
-        let boundary = "Boundary-\(UUID().uuidString)"
-        let multipartURL = try Self.writeMultipartUploadFile(
-            sourceURL: fileURL,
-            filename: filename,
-            boundary: boundary,
-            createdAt: createdAt,
-            modifiedAt: modifiedAt
-        )
-        defer { try? FileManager.default.removeItem(at: multipartURL) }
+        let fileSize = (try? ResumableUploadClient.fileSize(at: fileURL)) ?? 0
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
         return try await performWithFailover { baseURL, credential in
+            if fileSize >= ResumableUploadClient.defaultThresholdBytes,
+               !ResumableUploadClient.isKnownUnsupported(baseURL: baseURL) {
+                let resumable = ResumableUploadClient(
+                    baseURL: baseURL,
+                    apiKey: credential.apiKey,
+                    sessionToken: credential.sessionToken,
+                    session: self.uploadSession
+                )
+                do {
+                    let decoded = try await resumable.uploadFile(
+                        fileURL: fileURL,
+                        fileName: filename,
+                        fileCreatedAt: iso.string(from: createdAt),
+                        fileModifiedAt: iso.string(from: modifiedAt)
+                    )
+                    return decoded.id
+                } catch ResumableUploadError.unsupportedByServer {
+                    // Nahtloser Fallback auf klassisches POST /api/assets
+                } catch ResumableUploadError.httpError(401, _),
+                        ResumableUploadError.httpError(403, _) {
+                    throw FPAPIError.notAuthenticated
+                } catch ResumableUploadError.httpError(let code, _) {
+                    throw FPAPIError.httpError(code)
+                }
+            }
+
+            let boundary = "Boundary-\(UUID().uuidString)"
+            let multipartURL = try Self.writeMultipartUploadFile(
+                sourceURL: fileURL,
+                filename: filename,
+                boundary: boundary,
+                createdAt: createdAt,
+                modifiedAt: modifiedAt
+            )
+            defer { try? FileManager.default.removeItem(at: multipartURL) }
+
             let url = baseURL.appending(path: "api/assets")
             var request = URLRequest(url: url)
             request.httpMethod = "POST"

@@ -22,6 +22,27 @@ enum ConnectionState: Equatable {
     var canBrowse: Bool {
         isConnected || isOffline
     }
+
+    /// Parst Semver-Zeichenketten wie `"4.0.0"`, `"v4.0.0"` oder `"4.0.0-rc.1"` zu `(major, minor, patch)`.
+    static func parseSemanticVersion(_ raw: String) -> (major: Int, minor: Int, patch: Int)? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let withoutV = trimmed.hasPrefix("v") || trimmed.hasPrefix("V")
+            ? String(trimmed.dropFirst())
+            : trimmed
+        let core = withoutV.split(separator: "-", maxSplits: 1).first.map(String.init) ?? withoutV
+        let parts = core.split(separator: ".").compactMap { Int($0) }
+        guard parts.count >= 3 else { return nil }
+        return (parts[0], parts[1], parts[2])
+    }
+
+    /// `true`, wenn der verbundene Immich-Server mindestens Version 4.0.0 meldet.
+    var supportsImmichV4: Bool {
+        guard case .connected(let version) = self,
+              let parsed = Self.parseSemanticVersion(version) else {
+            return false
+        }
+        return parsed.major >= 4
+    }
 }
 
 /// Aktive Verbindungsroute bei konfigurierter Dual-URL („Home & Away").

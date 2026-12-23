@@ -243,17 +243,35 @@ struct PhonePhotoFeedView: View {
     }
 
     private var filterUmschalter: some View {
-        Picker("Show", selection: filterBindung) {
-            ForEach(PhoneFeedFilter.allCases) { filter in
-                // Variable statt Literal — SwiftUI parst `Text`-Literale als
-                // Markdown (siehe `PhoneAlbumTile`).
-                Text(filter.titel).tag(filter)
+        let nurUnbewertet = feed.auswahl.nurUnbewertet
+        return HStack(spacing: 8) {
+            Picker("Show", selection: filterBindung) {
+                ForEach(PhoneFeedFilter.allCases) { filter in
+                    // Variable statt Literal — SwiftUI parst `Text`-Literale als
+                    // Markdown (siehe `PhoneAlbumTile`).
+                    Text(filter.titel).tag(filter)
+                }
             }
+            .pickerStyle(.segmented)
+            // `Marke.akzent` statt der Systemtönung, wie überall sonst im Client.
+            .tint(Marke.akzent)
+            .labelsHidden()
+
+            Button {
+                let ziel: PhoneSuchAuswahl = nurUnbewertet ? .leer : PhoneSuchAuswahl.leer.mitUnbewertet(true)
+                Task { await feed.setzeAuswahl(ziel, apiClient: apiClient) }
+            } label: {
+                Image(systemName: "star.slash")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(nurUnbewertet ? Color.white : Color.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(nurUnbewertet ? Marke.akzent : Color.secondary.opacity(0.16), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(PhoneOrtsTexts.unbewertet))
+            .accessibilityAddTraits(nurUnbewertet ? .isSelected : [])
         }
-        .pickerStyle(.segmented)
-        // `Marke.akzent` statt der Systemtönung, wie überall sonst im Client.
-        .tint(Marke.akzent)
-        .labelsHidden()
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         // Derselbe deckende Grund wie bei den Tagesüberschriften: Der

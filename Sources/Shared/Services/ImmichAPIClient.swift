@@ -33,7 +33,7 @@ final class ImmichAPIClient {
     let downloadSession: URLSession
     /// Eigene Session für Datei-Uploads (`ImmichAPIClient+Upload`): längere Fristen
     /// für größere Videos über Mobilfunk/WLAN, inklusive TLS-Pinning und Weiterleitungsschutz.
-    private let uploadSession: URLSession
+    let uploadSession: URLSession
 
     /// Frist ohne Daten für einen Datei-Download.
     static let downloadFrist: TimeInterval = 30

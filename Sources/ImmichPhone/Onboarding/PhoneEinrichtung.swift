@@ -25,6 +25,8 @@ final class PhoneEinrichtung {
     private(set) var passwortLoginErlaubt = true
     /// Vom Server gemeldete OAuth-/OIDC-Konfiguration (`/api/server/features` + `/api/server/config`).
     private(set) var oauthFeatures: ServerOAuthFeatures?
+    /// `true`, wenn der Server Passkeys aktiviert hat und per HTTPS erreichbar ist (Immich v4.0.0+).
+    private(set) var passkeyVerfuegbar = false
     /// Vom System abgelehntes Server-Zertifikat bei der Server- oder OAuth-Prüfung.
     var abgelehntesZertifikat: ServerTrust.Refused?
 
@@ -90,6 +92,7 @@ final class PhoneEinrichtung {
         guard !kandidaten.isEmpty else {
             server = .leer
             oauthFeatures = nil
+            passkeyVerfuegbar = false
             abgelehntesZertifikat = nil
             return
         }
@@ -101,26 +104,28 @@ final class PhoneEinrichtung {
         // Minute auf „prüft“. Gewählt wird trotzdem in der Reihenfolge der Kandidaten.
         // Nur gelesen (URLSession kopiert sie), daher unbedenklich über die Grenze.
         let konfiguration = self.konfiguration
-        let einzeln = await withTaskGroup(of: (Int, ServerStand, ServerOAuthFeatures, ServerTrust.Refused?).self) { gruppe in
+        let einzeln = await withTaskGroup(of: (Int, ServerStand, ServerOAuthFeatures, Bool, ServerTrust.Refused?).self) { gruppe in
             for (i, url) in kandidaten.enumerated() {
                 gruppe.addTask {
                     let result = await Self.pruefeMitOAuth(url: url, konfiguration: konfiguration)
-                    return (i, result.stand, result.features, result.refused)
+                    return (i, result.stand, result.features, result.passkeyEnabled, result.refused)
                 }
             }
-            var alle: [(Int, ServerStand, ServerOAuthFeatures, ServerTrust.Refused?)] = []
+            var alle: [(Int, ServerStand, ServerOAuthFeatures, Bool, ServerTrust.Refused?)] = []
             for await e in gruppe { alle.append(e) }
             return alle.sorted { $0.0 < $1.0 }
         }
-        let gewinner = Self.waehleMitOAuth(einzeln.map { ($0.1, $0.2, $0.3) })
+        let gewinner = Self.waehleMitOAuth(einzeln.map { ($0.1, $0.2, $0.3, $0.4) })
         guard lauf == serverLauf else { return }
         server = gewinner.stand
         passwortLoginErlaubt = gewinner.features.passwordLogin
         if case .gefunden = gewinner.stand {
             oauthFeatures = gewinner.features
+            passkeyVerfuegbar = gewinner.passkeyEnabled
             abgelehntesZertifikat = nil
         } else {
             oauthFeatures = nil
+            passkeyVerfuegbar = false
             abgelehntesZertifikat = gewinner.refused
         }
     }
@@ -139,21 +144,21 @@ final class PhoneEinrichtung {
     }
 
     private nonisolated static func waehleMitOAuth(
-        _ einzeln: [(ServerStand, ServerOAuthFeatures, ServerTrust.Refused?)]
-    ) -> (stand: ServerStand, features: ServerOAuthFeatures, refused: ServerTrust.Refused?) {
-        for (stand, features, _) in einzeln {
+        _ einzeln: [(ServerStand, ServerOAuthFeatures, Bool, ServerTrust.Refused?)]
+    ) -> (stand: ServerStand, features: ServerOAuthFeatures, passkeyEnabled: Bool, refused: ServerTrust.Refused?) {
+        for (stand, features, passkeyEnabled, _) in einzeln {
             switch stand {
-            case .gefunden, .zuAlt: return (stand, features, nil)
+            case .gefunden, .zuAlt: return (stand, features, passkeyEnabled, nil)
             default: continue
             }
         }
-        if let refused = einzeln.compactMap(\.2).first {
-            return (.nichtErreichbar, ServerOAuthFeatures(), refused)
+        if let refused = einzeln.compactMap(\.3).first {
+            return (.nichtErreichbar, ServerOAuthFeatures(), false, refused)
         }
         if einzeln.contains(where: { $0.0 == .keinImmich }) {
-            return (.keinImmich, ServerOAuthFeatures(), nil)
+            return (.keinImmich, ServerOAuthFeatures(), false, nil)
         }
-        return (.nichtErreichbar, ServerOAuthFeatures(), nil)
+        return (.nichtErreichbar, ServerOAuthFeatures(), false, nil)
     }
 
     /// Eine Adresse. 5xx (Proxy ohne laufenden Immich dahinter) ist „nicht
@@ -161,20 +166,23 @@ final class PhoneEinrichtung {
     nonisolated private static func pruefeMitOAuth(
         url: URL,
         konfiguration: URLSessionConfiguration
-    ) async -> (stand: ServerStand, features: ServerOAuthFeatures, refused: ServerTrust.Refused?) {
+    ) async -> (stand: ServerStand, features: ServerOAuthFeatures, passkeyEnabled: Bool, refused: ServerTrust.Refused?) {
         let client = ImmichAPIClient(baseURL: url, apiKey: "", sessionConfiguration: konfiguration,
                                      anfrageFrist: ImmichAPIClient.kurzeFrist)
         do {
             guard try await client.ping(),
                   let version = ImmichVersion(try await client.getServerVersion())
-            else { return (.keinImmich, ServerOAuthFeatures(), nil) }
-            if version < .mindestens { return (.zuAlt(version), ServerOAuthFeatures(), nil) }
+            else { return (.keinImmich, ServerOAuthFeatures(), false, nil) }
+            if version < .mindestens { return (.zuAlt(version), ServerOAuthFeatures(), false, nil) }
             let features = (try? await client.getOAuthConfig()) ?? ServerOAuthFeatures()
-            return (.gefunden(url, version), features, nil)
+            let passkeyEnabled = version.major >= 4
+                ? await PasskeyFlow.isEnabled(baseURL: url, sessionConfiguration: konfiguration)
+                : false
+            return (.gefunden(url, version), features, passkeyEnabled, nil)
         } catch is DecodingError {
-            return (.keinImmich, ServerOAuthFeatures(), nil)
+            return (.keinImmich, ServerOAuthFeatures(), false, nil)
         } catch {
-            return (.nichtErreichbar, ServerOAuthFeatures(), ServerTrust.refused(in: error))
+            return (.nichtErreichbar, ServerOAuthFeatures(), false, ServerTrust.refused(in: error))
         }
     }
 
@@ -344,6 +352,44 @@ final class PhoneEinrichtung {
             gepruefterKey = ""
             key = .leer
             oauthSessionToken = token
+            await weiterZuFertig()
+            return true
+        } catch {
+            setzeOAuthFehler(error)
+            return false
+        }
+    }
+
+    /// Startet den Immich-v4.0.0-Passkey-Web-Login (`/auth/passkey#codeChallenge=…`).
+    func startePasskeyAutorisierung() throws -> (attempt: PasskeyAttempt, authURL: URL) {
+        guard let url = serverURL else {
+            throw APIError.invalidResponse
+        }
+        anmeldeFehler = nil
+        abgelehntesZertifikat = nil
+        let attempt = try PasskeyAttempt()
+        let authURL = try attempt.authURL(baseURL: url)
+        return (attempt, authURL)
+    }
+
+    /// Tauscht den Einmalcode aus dem Passkey-Callback gegen ein Session-Access-Token (`POST /api/auth/exchange`).
+    func schliessePasskeyAb(callbackURL: URL, attempt: PasskeyAttempt) async -> Bool {
+        guard let url = serverURL else { return false }
+        anmeldeFehler = nil
+        abgelehntesZertifikat = nil
+        do {
+            guard let code = try attempt.extractCode(from: callbackURL) else {
+                return false
+            }
+            let login = try await PasskeyFlow.exchangeCode(
+                baseURL: url,
+                code: code,
+                codeVerifier: attempt.codeVerifier,
+                sessionConfiguration: konfiguration
+            )
+            gepruefterKey = ""
+            key = .leer
+            oauthSessionToken = login.accessToken
             await weiterZuFertig()
             return true
         } catch {

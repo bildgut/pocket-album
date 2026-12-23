@@ -47,6 +47,18 @@ final class PhoneWebAuthCoordinator {
         }
     }
 
+    func startPasskey(using modell: PhoneEinrichtung) async {
+        do {
+            let (attempt, authURL) = try modell.startePasskeyAutorisierung()
+            guard let callbackURL = try await authenticate(url: authURL) else {
+                return
+            }
+            _ = await modell.schliessePasskeyAb(callbackURL: callbackURL, attempt: attempt)
+        } catch {
+            modell.setzeOAuthFehler(error)
+        }
+    }
+
     private func authenticate(url: URL) async throws -> URL? {
         guard let anchor = Self.resolveAnchor() else {
             throw OAuthError.invalidProviderURL
@@ -92,6 +104,7 @@ struct OnboardingServerSchritt: View {
     /// Die nächste Änderung stammt aus „Einfügen“: sofort prüfen statt abzuwarten.
     @State private var eingefuegt = false
     @State private var oauthLaeuft = false
+    @State private var passkeyLaeuft = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -164,7 +177,32 @@ struct OnboardingServerSchritt: View {
                     .buttonStyle(.borderedProminent)
                     .tint(farben.text)
                     .foregroundStyle(farben.knopfText)
-                    .disabled(oauthLaeuft)
+                    .disabled(oauthLaeuft || passkeyLaeuft)
+                    .padding(.top, 4)
+                }
+
+                if modell.passkeyVerfuegbar {
+                    Button {
+                        guard !passkeyLaeuft else { return }
+                        passkeyLaeuft = true
+                        Task {
+                            await PhoneWebAuthCoordinator.shared.startPasskey(using: modell)
+                            passkeyLaeuft = false
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if passkeyLaeuft {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "person.badge.key")
+                            }
+                            Text(verbatim: String(localized: "Sign in with Passkey"))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(oauthLaeuft || passkeyLaeuft)
                     .padding(.top, 4)
                 }
 

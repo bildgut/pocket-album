@@ -28,8 +28,22 @@ enum PhoneSuchZerlegung {
         return katalog
     }
 
+    private static let unbewertetWoerter: Set<String> = ["unbewertet", "unrated"]
+
     static func zerlege(_ text: String, katalog: SearchCatalog, jetzt: Date = Date()) -> Ergebnis {
-        let (tokens, rest) = SearchTermMatcher.parse(text, catalog: katalog, now: jetzt)
+        let woerter = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        var istUnbewertet = false
+        var gefiltert: [String] = []
+        for wort in woerter {
+            if unbewertetWoerter.contains(wort.lowercased()) {
+                istUnbewertet = true
+            } else {
+                gefiltert.append(wort)
+            }
+        }
+        let bereinigt = gefiltert.joined(separator: " ")
+
+        let (tokens, rest) = SearchTermMatcher.parse(bereinigt, catalog: katalog, now: jetzt)
         var auswahl = PhoneSuchAuswahl.leer
         var namen: [String: String] = [:]
         for token in tokens {
@@ -52,6 +66,9 @@ enum PhoneSuchZerlegung {
             default:
                 continue
             }
+        }
+        if istUnbewertet {
+            auswahl = auswahl.mitUnbewertet(true)
         }
         return Ergebnis(auswahl: auswahl.mitFreitext(rest), personenNamen: namen)
     }

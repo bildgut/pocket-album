@@ -302,6 +302,9 @@ targets:
           - ImmichFileProviderActions.swift
           - Assets.xcassets
       - path: Sources/Shared/Services/NetworkSecurityCore.swift
+      - path: Sources/Shared/Services/ResumableUploadClient.swift
+      - path: Sources/Shared/Services/ImmichValidationError.swift
+      - path: Sources/Shared/Services/UploadResponse.swift
       - path: Sources/PocketAlbumFileProvider/PrivacyInfo.xcprivacy
         buildPhase: resources
     info:

@@ -181,13 +181,15 @@ final class PhonePhotoFeed {
     /// und setzt sie über ``setzeAuswahl(_:apiClient:)``.
     private(set) var auswahl: PhoneSuchAuswahl = .leer
 
-    /// Seitengröße. 200 wie der Vorgabewert von `searchAssets(page:size:)` und
+    /// Seitengröße. 200 wie der Vorgabewert von `searchAssets(cursor:size:)` und
     /// wie `AssetRepository` (`:215`, `:230`) — die 1000 der `SyncEngine` sind
     /// für einen Hintergrundlauf gedacht, nicht für ein Raster, das die erste
     /// Seite so schnell wie möglich zeigen soll.
     static let seitengroesse = 200
 
-    /// Höchstzahl der Bildsuche (`smartSearch`): Der Server blättert dort nicht.
+    /// Seitengröße der Bildsuche (`smartSearchPage`). Ab Immich v4.0.0 wird über
+    /// `nextCursor` weitergeblättert; auf v3-Servern ohne `nextCursor` bleibt dies
+    /// die harte Grenze.
     static let bildsucheGrenze = 1000
 
     /// Die Bildsuche hat die Grenze erreicht — die Ansicht sagt dann, dass es nur
@@ -396,13 +398,17 @@ final class PhonePhotoFeed {
                 let neue: [Asset]
                 let cursor: String?
                 if !meineAuswahl.freitext.isEmpty {
-                    // Bildsuche (CLIP): ohne Blättern, höchstens `bildsucheGrenze` Treffer.
-                    neue = try await apiClient.smartSearch(
+                    // Bildsuche (CLIP): ab Immich v4.0.0 per opake `nextCursor`-Pagination;
+                    // auf v3 bleibt `nextCursor == nil` (einmalige Seite bis `bildsucheGrenze`).
+                    let seite = try await apiClient.smartSearchPage(
                         query: meineAuswahl.freitext,
                         filter: meineAuswahl.searchFilter(type: meinFilter.assetType),
+                        cursor: meinCursor,
                         size: Self.bildsucheGrenze
                     )
-                    cursor = nil
+                    neue = seite.items ?? []
+                    let next = seite.nextCursor.flatMap { $0.isEmpty ? nil : $0 }
+                    cursor = (next != nil && next == meinCursor) ? nil : next
                 } else {
                     let seite = try await apiClient.searchAssets(
                         query: Self.anfrage(cursor: meinCursor, filter: meinFilter, auswahl: meineAuswahl)
@@ -411,7 +417,9 @@ final class PhonePhotoFeed {
                     cursor = seite.nextCursor
                 }
                 guard meineGeneration == generation else { return }
-                if !meineAuswahl.freitext.isEmpty { bildsucheAmLimit = neue.count >= Self.bildsucheGrenze }
+                if !meineAuswahl.freitext.isEmpty {
+                    bildsucheAmLimit = (cursor == nil) && neue.count >= Self.bildsucheGrenze
+                }
                 naechsterCursor = cursor
                 geholteSeiten += 1
                 seitenDiesenLauf += 1

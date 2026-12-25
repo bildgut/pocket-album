@@ -452,6 +452,7 @@ struct PhoneViewerUpgradeTests {
         let controller = PhoneLivePhotoController(
             defaults: defaults,
             reduceMotion: { false },
+            glimpseGrace: 5.0,
             loadMotion: { _ in motion }
         )
         defer { controller.release() }

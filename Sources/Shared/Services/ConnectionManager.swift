@@ -670,7 +670,7 @@ final class ConnectionManager {
 
             async let gemeldeteRechteTask: Set<String>? = apiKey.isEmpty ? nil : (try? await client.eigeneKeyRechte())
             async let validatedSessionResult: Result<String?, Error>? = shouldValidateSession
-                ? await Result { try await ImmichAPIClient.validateSessionToken(baseURL: activeURL, sessionToken: savedToken!) }
+                ? await Self.validateSessionResult(baseURL: activeURL, sessionToken: savedToken!)
                 : nil
 
             var rechte = apiKey.isEmpty
@@ -1495,6 +1495,14 @@ final class ConnectionManager {
     }
 
 
+
+    private static func validateSessionResult(baseURL: URL, sessionToken: String) async -> Result<String?, Error> {
+        do {
+            return .success(try await ImmichAPIClient.validateSessionToken(baseURL: baseURL, sessionToken: sessionToken))
+        } catch {
+            return .failure(error)
+        }
+    }
 
     /// Apply saved cache limits from UserDefaults on startup.
     func applySavedCacheLimits() {

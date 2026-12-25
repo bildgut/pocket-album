@@ -162,7 +162,8 @@ actor ImmichEventSocket {
     private let onConnected: @Sendable () -> Void
     private let onAlbumsChanged: @Sendable () -> Void
 
-    private let session: URLSession
+    private var session: URLSession
+    private var sessionInvalidated = false
     private var loopTask: Task<Void, Never>?
     private var currentTask: URLSessionWebSocketTask?
     private var isOnline = true
@@ -212,10 +213,20 @@ actor ImmichEventSocket {
         self.session = URLSession.mitSichererWeiterleitung(config)
     }
 
+    deinit {
+        session.invalidateAndCancel()
+    }
+
     // MARK: - Lifecycle
 
     func start() {
         guard !running else { return }
+        if sessionInvalidated {
+            let config = URLSessionConfiguration.default
+            config.timeoutIntervalForRequest = 30
+            session = URLSession.mitSichererWeiterleitung(config)
+            sessionInvalidated = false
+        }
         running = true
         loopTask = Task { await runLoop() }
     }
@@ -228,6 +239,8 @@ actor ImmichEventSocket {
         currentTask = nil
         debounceTask?.cancel()
         debounceTask = nil
+        session.invalidateAndCancel()
+        sessionInvalidated = true
     }
 
     /// Connectivity hint from ConnectionManager — pauses reconnect churn while

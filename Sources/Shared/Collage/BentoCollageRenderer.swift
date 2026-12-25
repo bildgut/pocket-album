@@ -1166,7 +1166,6 @@ enum BentoCollageRenderer {
         let variant = ((config.layoutVariant % 3) + 3) % 3
         let minDim = min(canvasSize.width, canvasSize.height)
         let fullRect = CGRect(origin: .zero, size: canvasSize)
-        let palette = config.theme.resolvedPalette(adaptive: renderContext.adaptivePalette, adaptiveDark: renderContext.adaptiveDarkPalette)
 
         // 1. Vollflächiger Hero-Hintergrund (Slot 0)
         let heroPhoto = renderContext.photos.first

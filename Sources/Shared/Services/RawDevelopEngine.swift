@@ -427,9 +427,23 @@ actor RawDevelopEngine {
             self.data = fresh
             return fresh
         }
+
+        func clear() {
+            lock.lock()
+            mixer = nil
+            dimension = 0
+            okLab = false
+            data = nil
+            lock.unlock()
+        }
     }
 
     private static let hslCubeCache = HSLCubeCache()
+
+    /// Leert den gecachten 64³-HSL-Würfel (z. B. bei iOS Memory Warnings).
+    static func clearCubeCache() {
+        hslCubeCache.clear()
+    }
     private static let hslCubeDimension = 64
 
     /// Wendet einen 8-Band-Farbmischer über die gecachte Display-P3-3D-LUT auf ein `CIImage` an.

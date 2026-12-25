@@ -2,6 +2,11 @@ import Foundation
 import Photos
 import SwiftData
 
+/// Transport-Wrapper für ausschließlich `@MainActor`-gebundene Werte in Task-Groups.
+private struct MainActorMappingBox<Value>: @unchecked Sendable {
+    let value: Value
+}
+
 // MARK: - Progress Observable
 
 /// Observable progress state for an album sync run.
@@ -140,6 +145,8 @@ final class AlbumSyncManager {
             var newlyMappedLocalIdentifiers = Set<String>()
 
             if !bundles.isEmpty {
+                // Sowohl die Erzeugungs- als auch die Ausführungsseite laufen auf @MainActor.
+                let mappingsBox = MainActorMappingBox(value: mappingByIdentifier)
                 try? await withThrowingTaskGroup(of: AlbumProcessResult.self) { group in
                     var iterator = bundles.makeIterator()
                     for _ in 0..<self.uploadManager.maxConcurrent {
@@ -149,7 +156,7 @@ final class AlbumSyncManager {
                                 return await self.processAsset(
                                     asset: asset,
                                     resource: resource,
-                                    mappingByIdentifier: mappingByIdentifier,
+                                    mappingByIdentifier: mappingsBox.value,
                                     runDir: runDir
                                 )
                             }
@@ -175,7 +182,7 @@ final class AlbumSyncManager {
                                 return await self.processAsset(
                                     asset: nextAsset,
                                     resource: nextResource,
-                                    mappingByIdentifier: mappingByIdentifier,
+                                    mappingByIdentifier: mappingsBox.value,
                                     runDir: runDir
                                 )
                             }

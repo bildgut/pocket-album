@@ -80,7 +80,7 @@ enum GeminiLandmarkService {
     /// schreibt Feld für Feld. Ein zuerst gesetztes `false` macht die folgenden Felder
     /// konsistent leer; ein zuletzt gesetztes müsste einer bereits ausformulierten
     /// Vermutung widersprechen — und tut es dann oft nicht.
-    static let responseSchema: [String: Any] = [
+    static var responseSchema: [String: Any] { [
         "type": "OBJECT",
         "properties": [
             "recognized": ["type": "BOOLEAN"],
@@ -96,7 +96,7 @@ enum GeminiLandmarkService {
         "required": ["recognized", "landmark", "search_query", "confidence", "reasoning"],
         "propertyOrdering": ["recognized", "landmark", "city", "region", "country",
                              "country_code", "search_query", "confidence", "reasoning"],
-    ]
+    ] }
 
     // MARK: - Anfrage
 

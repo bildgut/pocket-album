@@ -502,6 +502,28 @@ extension GridIndexStore {
         return result
     }
 
+    /// Liefert alle Kameramodelle absteigend nach Fotoanzahl aus dem lokalen Index.
+    func distinctCameraModelsWithCounts() -> [(model: String, count: Int)] {
+        var result: [(String, Int)] = []
+        readQueue.sync {
+            guard let db = readDB else { return }
+            let sql = """
+                SELECT cameraModel, COUNT(*) AS cnt
+                FROM grid_assets
+                WHERE cameraModel IS NOT NULL AND cameraModel != '' AND isTrashed = 0
+                GROUP BY cameraModel
+                ORDER BY cnt DESC, cameraModel ASC
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                result.append((columnText(stmt, 0), Int(sqlite3_column_int(stmt, 1))))
+            }
+        }
+        return result
+    }
+
     /// Wie ``distinctCameraModels()``, für den Hersteller. Die Suche bildet „Leica" damit
     /// auf alle Schreibweisen im Bestand ab („LEICA CAMERA AG", „LEICA").
     func distinctCameraMakes() -> [String] {

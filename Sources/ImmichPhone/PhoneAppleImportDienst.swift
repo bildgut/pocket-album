@@ -115,13 +115,15 @@ struct PhoneAppleImportDienst: Sendable {
             }
 
             if let fortschritt {
+                let h = hochgeladen, d = duplikate, f = fehlgeschlagen
+                let dateiname = kandidat.dateiname
                 await MainActor.run {
                     fortschritt.aktualisiere(
                         erledigt: index,
-                        hochgeladen: hochgeladen,
-                        duplikate: duplikate,
-                        fehlgeschlagen: fehlgeschlagen,
-                        aktuellerName: kandidat.dateiname
+                        hochgeladen: h,
+                        duplikate: d,
+                        fehlgeschlagen: f,
+                        aktuellerName: dateiname
                     )
                 }
             }
@@ -221,12 +223,13 @@ struct PhoneAppleImportDienst: Sendable {
         )
 
         if let fortschritt {
+            let h = hochgeladen, d = duplikate, f = fehlgeschlagen
             await MainActor.run {
                 fortschritt.aktualisiere(
                     erledigt: erledigt,
-                    hochgeladen: hochgeladen,
-                    duplikate: duplikate,
-                    fehlgeschlagen: fehlgeschlagen,
+                    hochgeladen: h,
+                    duplikate: d,
+                    fehlgeschlagen: f,
                     aktuellerName: nil
                 )
                 fortschritt.beende(zusammenfassung: zusammenfassung)
@@ -265,13 +268,15 @@ struct PhoneAppleImportDienst: Sendable {
             }
 
             if let fortschritt {
+                let h = hochgeladen, d = duplikate, f = fehlgeschlagen
+                let dateiname = datei.dateiname
                 await MainActor.run {
                     fortschritt.aktualisiere(
                         erledigt: index,
-                        hochgeladen: hochgeladen,
-                        duplikate: duplikate,
-                        fehlgeschlagen: fehlgeschlagen,
-                        aktuellerName: datei.dateiname
+                        hochgeladen: h,
+                        duplikate: d,
+                        fehlgeschlagen: f,
+                        aktuellerName: dateiname
                     )
                 }
             }
@@ -337,12 +342,13 @@ struct PhoneAppleImportDienst: Sendable {
         )
 
         if let fortschritt {
+            let h = hochgeladen, d = duplikate, f = fehlgeschlagen
             await MainActor.run {
                 fortschritt.aktualisiere(
                     erledigt: erledigt,
-                    hochgeladen: hochgeladen,
-                    duplikate: duplikate,
-                    fehlgeschlagen: fehlgeschlagen,
+                    hochgeladen: h,
+                    duplikate: d,
+                    fehlgeschlagen: f,
                     aktuellerName: nil
                 )
                 fortschritt.beende(zusammenfassung: zusammenfassung)

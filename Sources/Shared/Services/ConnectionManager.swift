@@ -219,6 +219,12 @@ final class ConnectionManager {
     /// credentials are loaded. Updated by refreshConfiguredState().
     private(set) var isConfigured: Bool = false
 
+    isolated deinit {
+        networkMonitor?.cancel()
+        routeProbeTask?.cancel()
+        wiederverbindenTask?.cancel()
+    }
+
     var serverURL: String {
         KeychainStore.read(key: "serverURL") ?? ""
     }
@@ -1385,7 +1391,7 @@ final class ConnectionManager {
         // Raster-Thumbnails im Hintergrund fertig dekodieren — sonst dekodiert Core
         // Animation sie beim Scrollen auf dem Hauptthread. Nur macOS: auf iOS
         // dekomprimiert Nuke selbst. Begründung und Grenzen am Typ.
-        config.makeImageDecoder = ThumbnailVorDekodierer.fabrik
+        config.makeImageDecoder = { @Sendable in ThumbnailVorDekodierer.fabrik($0) }
         #endif
 
         // Einheitliches Memory-Cache-Budget (kein zweites 512-MB-Budget neben ImageCache.shared).

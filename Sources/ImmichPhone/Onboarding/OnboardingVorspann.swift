@@ -7,6 +7,7 @@ struct OnboardingVorspann: View {
     let fertig: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var seite = 0
 
     var body: some View {
@@ -28,10 +29,14 @@ struct OnboardingVorspann: View {
                                 .frame(width: i == seite ? 18 : 6, height: 6)
                         }
                     }
-                    .animation(.snappy, value: seite)
+                    .animation(reduceMotion ? nil : .snappy, value: seite)
                     .accessibilityHidden(true)
                     Button {
-                        if seite < 2 { withAnimation { seite += 1 } } else { fertig() }
+                        if seite < 2 {
+                            if reduceMotion { seite += 1 } else { withAnimation { seite += 1 } }
+                        } else {
+                            fertig()
+                        }
                     } label: {
                         Text(seite < 2 ? OnboardingTexts.weiter : letzterKnopf)
                             .font(.headline).frame(maxWidth: .infinity).frame(height: 52)
@@ -48,7 +53,7 @@ struct OnboardingVorspann: View {
                 .opacity(seite < 2 ? 1 : 0)
                 .disabled(seite >= 2)
                 .accessibilityHidden(seite >= 2)
-                .animation(.snappy, value: seite)
+                .animation(reduceMotion ? nil : .snappy, value: seite)
         }
     }
 }

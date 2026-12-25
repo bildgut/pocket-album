@@ -99,58 +99,21 @@ struct PhoneAlbumDetailView: View {
 
     private var badge: OfflineBadge { offline.badge(for: album.id) }
 
-    /// Hielt der letzte Lauf dieses Albums vor einer Datei an, weil das Netz teuer
-    /// ist und das Album nicht über Mobilfunk laden darf?
-    private var wartetAufWLAN: Bool {
-        OfflineSyncProgress.shared.wartetAufWLAN.contains(OfflinePin.pinId(kind: .album, targetId: album.id))
-    }
-
-    /// Der Text stand hier einmal als „Wartet auf WLAN oder auf den nächsten
-    /// Durchgang" — und war an beiden Hälften falsch.
-    ///
-    /// Die zweite Hälfte versprach etwas, das es auf dem Telefon **nicht gibt**:
-    /// `syncOfflineAlbums` wird hier ausschließlich durch das Antippen des
-    /// Nutzers ausgelöst. Es gibt keinen `SyncEngine`, keinen Timer und keine
-    /// Hintergrundaufgabe — das ist alles PR 2c und ungebaut. Ein Album, dessen
-    /// einziger Lauf nicht durchkam, bliebe für immer stehen.
-    ///
-    /// Die erste Hälfte war unbelegbar: `OfflineDownloadManager.isMetered` ist
-    /// `private`. Statt eine Ursache zu raten, sagt die Ansicht jetzt nur, was
-    /// sie weiß — es fehlen noch Dateien — und bietet den einzigen Weg an, der
-    /// auf diesem Gerät überhaupt existiert: es noch einmal anstoßen.
-    ///
-    /// Dass diese Meldung überhaupt so oft zu sehen war, lag an einer anderen
-    /// Stelle: `isActive` wurde erst gesetzt, wenn die Dateiliste feststand,
-    /// also nach dem Auflösen der Albumzugehörigkeit über die API. Für die
-    /// Ansicht sah ein längst laufender Download aus wie gar keiner. Das ist in
-    /// `OfflineDownloadManager` behoben; diese Meldung erscheint seither nur
-    /// noch, wenn wirklich nichts läuft.
-    private var zeigtUnvollstaendig: Bool {
-        badge == .pending && !OfflineSyncProgress.shared.isActive
-    }
-
     var body: some View {
         ScrollViewReader { scrollProxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if zeigtUnvollstaendig {
-                        HStack(spacing: 8) {
-                            // Immer eine Variable, nie ein Literal — SwiftUI parst
-                            // Text-Literale als Markdown (siehe `PhoneAlbumTile`).
-                            Text(wartetAufWLAN ? Self.wartetText : Self.unvollstaendigText)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            // „Jetzt laden“ gibt nur **dieses** Album für Mobilfunk frei;
-                            // „Erneut versuchen“ achtet weiter auf die Wahl jedes Albums.
-                            Button(wartetAufWLAN ? Self.jetztLadenText : Self.erneutText) {
-                                stosseLaufAn(mobilfunkFreigeben: wartetAufWLAN)
-                            }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.borderless)
+                    PhoneAlbumOfflineStatusRow(
+                        albumId: album.id,
+                        badge: badge,
+                        wartetText: Self.wartetText,
+                        unvollstaendigText: Self.unvollstaendigText,
+                        jetztLadenText: Self.jetztLadenText,
+                        erneutText: Self.erneutText,
+                        onRetry: { mobilfunkFreigeben in
+                            stosseLaufAn(mobilfunkFreigeben: mobilfunkFreigeben)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                    }
+                    )
                     content(for: state)
                 }
             }
@@ -664,6 +627,41 @@ private struct PhoneAlbumImportModifier: ViewModifier {
                 }
         } else {
             content
+        }
+    }
+}
+
+private struct PhoneAlbumOfflineStatusRow: View {
+    let albumId: String
+    let badge: OfflineBadge
+    let wartetText: String
+    let unvollstaendigText: String
+    let jetztLadenText: String
+    let erneutText: String
+    let onRetry: (Bool) -> Void
+
+    private var wartetAufWLAN: Bool {
+        OfflineSyncProgress.shared.wartetAufWLAN.contains(OfflinePin.pinId(kind: .album, targetId: albumId))
+    }
+
+    private var zeigtUnvollstaendig: Bool {
+        badge == .pending && !OfflineSyncProgress.shared.isActive
+    }
+
+    var body: some View {
+        if zeigtUnvollstaendig {
+            HStack(spacing: 8) {
+                Text(wartetAufWLAN ? wartetText : unvollstaendigText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button(wartetAufWLAN ? jetztLadenText : erneutText) {
+                    onRetry(wartetAufWLAN)
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.borderless)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
         }
     }
 }

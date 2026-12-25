@@ -137,7 +137,7 @@ enum GeminiCropService {
     }
 
     /// Structured-Output-Schema (Gemini-REST-Dialekt, Typnamen groß geschrieben).
-    private static let responseSchema: [String: Any] = [
+    private static var responseSchema: [String: Any] { [
         "type": "ARRAY",
         "items": [
             "type": "OBJECT",
@@ -154,7 +154,7 @@ enum GeminiCropService {
             "required": ["x", "y", "width", "height", "title", "rationale", "aspect", "score"],
             "propertyOrdering": ["x", "y", "width", "height", "title", "rationale", "aspect", "score"],
         ],
-    ]
+    ] }
 
     // MARK: - Antwort-Typen
 

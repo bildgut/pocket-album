@@ -15,9 +15,19 @@ final class PhoneOfflineThumbnailWaermer {
     private var prefetcher: PhoneCoverPrefetcher?
     private var vorbereitungsTask: Task<Void, Never>?
 
-    func waerme(connection: ConnectionManager, container: ModelContainer) {
+    isolated deinit {
+        stop()
+    }
+
+    func stop() {
         vorbereitungsTask?.cancel()
+        vorbereitungsTask = nil
         prefetcher?.stop()
+        prefetcher = nil
+    }
+
+    func waerme(connection: ConnectionManager, container: ModelContainer) {
+        stop()
         guard connection.state.isConnected,
               let client = connection.apiClient,
               let pipeline = connection.imagePipeline else {

@@ -249,7 +249,19 @@ enum FilmLookRenderer {
             bytes += fresh.count
             return fresh
         }
+
+        func clear() {
+            lock.lock()
+            entries.removeAll()
+            bytes = 0
+            lock.unlock()
+        }
     }
 
     private static let cubeCache = CubeCache()
+
+    /// Leert den LUT-Würfel-Cache (z. B. bei iOS Memory Warnings).
+    static func clearCache() {
+        cubeCache.clear()
+    }
 }

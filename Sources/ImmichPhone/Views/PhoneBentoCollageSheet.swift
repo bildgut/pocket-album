@@ -248,7 +248,8 @@ struct PhoneBentoCollageSheet: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.body.weight(.semibold))
-                            .frame(width: 36, height: 36)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel(Self.closeLabel)
                 }
@@ -302,7 +303,8 @@ struct PhoneBentoCollageSheet: View {
                         } label: {
                             Image(systemName: "ellipsis.circle")
                                 .font(.body)
-                                .frame(width: 36, height: 36)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .disabled(isExporting)
                         .accessibilityLabel(Self.moreActionsLabel)
@@ -565,6 +567,8 @@ struct PhoneBentoCollageSheet: View {
                         .background(Color(.secondarySystemFill), in: Capsule())
                         .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
                         .foregroundStyle(.primary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Self.shuffleLookLabel)

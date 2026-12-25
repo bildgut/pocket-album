@@ -153,7 +153,7 @@ final class UploadManager {
         apiClient: ImmichAPIClient,
         checksumSampleRate: Double = UploadManager.checksumSampleRate,
         defaults: UserDefaults = AppEnvironment.defaults,
-        retryDelayProvider: @escaping @Sendable (Int) -> TimeInterval = RetryPolicy.delay(for:)
+        retryDelayProvider: @escaping @Sendable (Int) -> TimeInterval = { RetryPolicy.delay(for: $0) }
     ) {
         self.apiClient = apiClient
         self.checksumSampleRate = checksumSampleRate
@@ -163,7 +163,11 @@ final class UploadManager {
         self.uploadSession = URLSession.mitSichererWeiterleitung(uploadConfig)
     }
 
-    deinit {
+    isolated deinit {
+        for task in uploadTasks.values {
+            task.cancel()
+        }
+        uploadTasks.removeAll()
         uploadSession.finishTasksAndInvalidate()
     }
 
@@ -192,7 +196,9 @@ final class UploadManager {
         }
 
         for item in claimed.map({ items[$0] }) {
-            uploadTasks[item.id] = Task { await upload(item) }
+            uploadTasks[item.id] = Task { [weak self] in
+                await self?.upload(item)
+            }
         }
     }
 

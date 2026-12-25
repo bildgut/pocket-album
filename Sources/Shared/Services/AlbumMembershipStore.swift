@@ -393,7 +393,7 @@ final class AlbumMembershipStore: Sendable {
                     bindText(stateStmt, 1, albumId)
                     bindText(stateStmt, 2, updatedAt)
                     sqlite3_bind_int64(stateStmt, 3, Int64(assetCount))
-                    bindText(stateStmt, 4, Self.iso8601.string(from: filledAt))
+                    bindText(stateStmt, 4, Self.isoStyle.format(filledAt))
                     if sqlite3_step(stateStmt) != SQLITE_DONE {
                         failure = "Zustandszeile: \(Self.errorText(db))"
                     }
@@ -512,15 +512,11 @@ final class AlbumMembershipStore: Sendable {
 
     // MARK: - Helpers
 
-    private static let iso8601: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
+    private static let isoStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
 
     /// Schneller ASCII-Parser für das feste 20-Zeichen-UTC-Format `YYYY-MM-DDTHH:MM:SSZ`
-    /// aus `Self.iso8601`. Spart ~107 ms ICU-`ISO8601DateFormatter`-Arbeit pro Sync-Lauf
-    /// in `staleAlbumIds` über hunderte Alben; ungewöhnliche Formate fallen auf `iso8601` zurück.
+    /// aus `Self.isoStyle`. Spart ~107 ms ICU-`ISO8601DateFormatter`-Arbeit pro Sync-Lauf
+    /// in `staleAlbumIds` über hunderte Alben; ungewöhnliche Formate fallen auf `isoStyle` zurück.
     static func parseISO8601UTC(_ text: String) -> Date? {
         var utf8 = text
         if let fast = utf8.withUTF8({ buf -> Date? in
@@ -555,7 +551,7 @@ final class AlbumMembershipStore: Sendable {
         }) {
             return fast
         }
-        return iso8601.date(from: text)
+        return try? isoStyle.parse(text)
     }
 
     /// Must be called from writeQueue.

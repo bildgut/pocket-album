@@ -667,7 +667,7 @@ final class PhoneDriveService {
         try? await manager.signalEnumerator(for: .workingSet)
     }
 
-    private static func accountDigest(serverURL: String, apiKey: String, sessionToken: String?) -> String {
+    static func accountDigest(serverURL: String, apiKey: String, sessionToken: String?) -> String {
         let tokenPart = apiKey.isEmpty ? (sessionToken ?? "") : apiKey
         let digest = SHA256.hash(data: Data("\(serverURL)|\(tokenPart)".utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
@@ -676,7 +676,7 @@ final class PhoneDriveService {
 
 // MARK: - Pending-Upload-Zähler
 
-private final class PendingUploadCounter: NSObject, NSFileProviderEnumerationObserver, @unchecked Sendable {
+final class PendingUploadCounter: NSObject, NSFileProviderEnumerationObserver, @unchecked Sendable {
     private static let patience: Duration = .seconds(5)
 
     private let enumerator: NSFileProviderPendingSetEnumerator

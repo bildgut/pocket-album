@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Der Reiter „Entdecken“ (bis September 2026 „Orte“). Drei Zustände:

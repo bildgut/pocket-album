@@ -4,6 +4,7 @@ import SwiftUI
 struct OnboardingAblauf: View {
     @Environment(ConnectionManager.self) private var connection
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var modell: PhoneEinrichtung
 
     init(mitVorspann: Bool) {
@@ -40,7 +41,7 @@ struct OnboardingAblauf: View {
             // Auf dem iPad sonst randlos über 820–1180 pt: Kacheln und Knopf würden riesig.
             .frame(maxWidth: 560)
         }
-        .animation(.smooth, value: modell.schritt)
+        .animation(reduceMotion ? nil : .smooth, value: modell.schritt)
     }
 }
 

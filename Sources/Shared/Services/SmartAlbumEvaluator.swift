@@ -74,42 +74,128 @@ enum SmartAlbumEvaluator {
         _ album: SmartAlbum,
         against assets: [Asset],
         personAssetIdsByPerson: [String: Set<String>] = [:],
+        tagAssetIdsByTag: [String: Set<String>] = [:],
+        descriptionAssetIdsByQuery: [String: Set<String>] = [:],
         serverConfirmedIds: Set<String> = [],
         exifUncheckedIds: Set<String> = [],
         assetIdsInAnyAlbum: Set<String>? = nil
     ) -> [Asset] {
-        let entries = album.rules
+        evaluate(
+            rules: album.rules,
+            matchMode: album.matchMode,
+            sortOrder: album.sortOrder,
+            against: assets,
+            personAssetIdsByPerson: personAssetIdsByPerson,
+            tagAssetIdsByTag: tagAssetIdsByTag,
+            descriptionAssetIdsByQuery: descriptionAssetIdsByQuery,
+            serverConfirmedIds: serverConfirmedIds,
+            exifUncheckedIds: exifUncheckedIds,
+            assetIdsInAnyAlbum: assetIdsInAnyAlbum
+        )
+    }
+
+    /// `Sendable`-freundliche Überladung ohne `@Model`-Referenz (für Off-MainActor-Auswertung).
+    static func evaluate(
+        rules entries: [SmartAlbumRuleEntry],
+        matchMode: SmartAlbumMatchMode,
+        sortOrder: SmartAlbumSortOrder,
+        against assets: [Asset],
+        personAssetIdsByPerson: [String: Set<String>] = [:],
+        tagAssetIdsByTag: [String: Set<String>] = [:],
+        descriptionAssetIdsByQuery: [String: Set<String>] = [:],
+        serverConfirmedIds: Set<String> = [],
+        exifUncheckedIds: Set<String> = [],
+        assetIdsInAnyAlbum: Set<String>? = nil
+    ) -> [Asset] {
         guard !entries.isEmpty else { return [] }
 
         let matched = assets.filter { asset in
-            switch album.matchMode {
-            case .all: return entries.allSatisfy { satisfies(entry: $0, asset: asset, personAssetIdsByPerson: personAssetIdsByPerson, serverConfirmedIds: serverConfirmedIds, exifUncheckedIds: exifUncheckedIds, assetIdsInAnyAlbum: assetIdsInAnyAlbum) }
-            case .any: return entries.contains   { satisfies(entry: $0, asset: asset, personAssetIdsByPerson: personAssetIdsByPerson, serverConfirmedIds: serverConfirmedIds, exifUncheckedIds: exifUncheckedIds, assetIdsInAnyAlbum: assetIdsInAnyAlbum) }
+            switch matchMode {
+            case .all:
+                return entries.allSatisfy {
+                    satisfies(
+                        entry: $0,
+                        asset: asset,
+                        personAssetIdsByPerson: personAssetIdsByPerson,
+                        tagAssetIdsByTag: tagAssetIdsByTag,
+                        descriptionAssetIdsByQuery: descriptionAssetIdsByQuery,
+                        serverConfirmedIds: serverConfirmedIds,
+                        exifUncheckedIds: exifUncheckedIds,
+                        assetIdsInAnyAlbum: assetIdsInAnyAlbum
+                    )
+                }
+            case .any:
+                return entries.contains {
+                    satisfies(
+                        entry: $0,
+                        asset: asset,
+                        personAssetIdsByPerson: personAssetIdsByPerson,
+                        tagAssetIdsByTag: tagAssetIdsByTag,
+                        descriptionAssetIdsByQuery: descriptionAssetIdsByQuery,
+                        serverConfirmedIds: serverConfirmedIds,
+                        exifUncheckedIds: exifUncheckedIds,
+                        assetIdsInAnyAlbum: assetIdsInAnyAlbum
+                    )
+                }
             }
         }
 
-        return sorted(matched, by: album.sortOrder)
+        return sorted(matched, by: sortOrder)
     }
 
     // MARK: - Preview count (for live counter in editor)
-    // Person rules are skipped here — they need a server round-trip that the
-    // editor does not do. The real count appears once the Detail View loads.
 
-    static func previewCount(_ entries: [SmartAlbumRuleEntry],
-                             matchMode: SmartAlbumMatchMode,
-                             against assets: [Asset],
-                             exifUncheckedIds: Set<String> = [],
-                             assetIdsInAnyAlbum: Set<String>? = nil) -> Int {
+    static func previewCount(
+        _ entries: [SmartAlbumRuleEntry],
+        matchMode: SmartAlbumMatchMode,
+        against assets: [Asset],
+        personAssetIdsByPerson: [String: Set<String>] = [:],
+        tagAssetIdsByTag: [String: Set<String>] = [:],
+        descriptionAssetIdsByQuery: [String: Set<String>] = [:],
+        exifUncheckedIds: Set<String> = [],
+        assetIdsInAnyAlbum: Set<String>? = nil
+    ) -> Int {
         guard !entries.isEmpty else { return 0 }
-        let localEntries = entries.filter {
-            if case .containsPerson = $0.rule { return false }
-            return true
+        let localEntries = entries.filter { entry in
+            switch entry.rule {
+            case .containsPerson(let id, _):
+                return personAssetIdsByPerson[id] != nil
+            case .hasTag(let id, _):
+                return tagAssetIdsByTag[id] != nil
+            case .descriptionContains(let q):
+                let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty || descriptionAssetIdsByQuery[trimmed] != nil
+            default:
+                return true
+            }
         }
         guard !localEntries.isEmpty else { return 0 }
         return assets.filter { asset in
             switch matchMode {
-            case .all: return localEntries.allSatisfy { satisfies(entry: $0, asset: asset, personAssetIdsByPerson: [:], exifUncheckedIds: exifUncheckedIds, assetIdsInAnyAlbum: assetIdsInAnyAlbum) }
-            case .any: return localEntries.contains   { satisfies(entry: $0, asset: asset, personAssetIdsByPerson: [:], exifUncheckedIds: exifUncheckedIds, assetIdsInAnyAlbum: assetIdsInAnyAlbum) }
+            case .all:
+                return localEntries.allSatisfy {
+                    satisfies(
+                        entry: $0,
+                        asset: asset,
+                        personAssetIdsByPerson: personAssetIdsByPerson,
+                        tagAssetIdsByTag: tagAssetIdsByTag,
+                        descriptionAssetIdsByQuery: descriptionAssetIdsByQuery,
+                        exifUncheckedIds: exifUncheckedIds,
+                        assetIdsInAnyAlbum: assetIdsInAnyAlbum
+                    )
+                }
+            case .any:
+                return localEntries.contains {
+                    satisfies(
+                        entry: $0,
+                        asset: asset,
+                        personAssetIdsByPerson: personAssetIdsByPerson,
+                        tagAssetIdsByTag: tagAssetIdsByTag,
+                        descriptionAssetIdsByQuery: descriptionAssetIdsByQuery,
+                        exifUncheckedIds: exifUncheckedIds,
+                        assetIdsInAnyAlbum: assetIdsInAnyAlbum
+                    )
+                }
             }
         }.count
     }
@@ -131,11 +217,15 @@ enum SmartAlbumEvaluator {
     /// das sich umdrehen ließe.
     private static func satisfies(entry: SmartAlbumRuleEntry, asset: Asset,
                                   personAssetIdsByPerson: [String: Set<String>],
+                                  tagAssetIdsByTag: [String: Set<String>] = [:],
+                                  descriptionAssetIdsByQuery: [String: Set<String>] = [:],
                                   serverConfirmedIds: Set<String> = [],
                                   exifUncheckedIds: Set<String>,
                                   assetIdsInAnyAlbum: Set<String>? = nil) -> Bool {
         guard let result = matches(rule: entry.rule, asset: asset,
                                    personAssetIdsByPerson: personAssetIdsByPerson,
+                                   tagAssetIdsByTag: tagAssetIdsByTag,
+                                   descriptionAssetIdsByQuery: descriptionAssetIdsByQuery,
                                    serverConfirmedIds: serverConfirmedIds,
                                    exifUncheckedIds: exifUncheckedIds,
                                    assetIdsInAnyAlbum: assetIdsInAnyAlbum)
@@ -153,6 +243,8 @@ enum SmartAlbumEvaluator {
     /// mussten dafür nicht angefasst werden.
     private static func matches(rule: SmartAlbumRule, asset: Asset,
                                 personAssetIdsByPerson: [String: Set<String>],
+                                tagAssetIdsByTag: [String: Set<String>],
+                                descriptionAssetIdsByQuery: [String: Set<String>],
                                 serverConfirmedIds: Set<String>,
                                 exifUncheckedIds: Set<String>,
                                 assetIdsInAnyAlbum: Set<String>?) -> Bool? {
@@ -184,6 +276,20 @@ enum SmartAlbumEvaluator {
         // each person to appear in the asset independently (true AND).
         case .containsPerson(let personId, _):
             return personAssetIdsByPerson[personId]?.contains(asset.id) ?? false
+
+        case .hasTag(let tagId, _):
+            if let ids = tagAssetIdsByTag[tagId] {
+                return ids.contains(asset.id)
+            }
+            return asset.tags?.contains(where: { $0.id == tagId }) ?? false
+
+        case .descriptionContains(let query):
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !q.isEmpty else { return false }
+            if let ids = descriptionAssetIdsByQuery[q] {
+                return ids.contains(asset.id)
+            }
+            return asset.exifInfo?.description?.localizedCaseInsensitiveContains(q) ?? false
 
         // Ort
         // Bewusst **nicht** gegatet — hier und bei country/cameraModel/fNumberMax/isoMin.
@@ -342,7 +448,7 @@ enum SmartAlbumEvaluator {
             // ungegatet bleiben (siehe Begründung an `.city` in `matches`) — käme das
             // Gate dazu, gehörten sie hier nach oben.
             case .dateRange, .lastXDays, .monthOfYear, .yearIs,
-                 .containsPerson,
+                 .containsPerson, .hasTag, .descriptionContains,
                  .city, .country,
                  .cameraModel, .fNumberMax, .isoMin,
                  .assetTypeIs, .isFavorite, .isRAW, .isPanorama, .isStacked,

@@ -1256,7 +1256,7 @@ actor OfflineDownloadManager {
         }
     }
 
-    private func updateProgress(_ mutate: @escaping @MainActor (OfflineSyncProgress) -> Void) async {
+    private func updateProgress(_ mutate: @escaping @Sendable @MainActor (OfflineSyncProgress) -> Void) async {
         await MainActor.run { mutate(OfflineSyncProgress.shared) }
     }
 }

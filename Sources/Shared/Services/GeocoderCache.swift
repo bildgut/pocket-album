@@ -35,6 +35,14 @@ actor GeocoderCache {
 
     /// Mindestabstand zwischen zwei Geocoder-Requests
     private static let minInterval: TimeInterval = 1.1
+    /// Obergrenze für In-Memory-Caches gegen unbegrenztes Wachstum.
+    private static let maxEntries = 2_000
+
+    /// Leert beide In-Memory-Caches (z. B. bei iOS Memory Warnings).
+    func clearCache() {
+        cache.removeAll()
+        placeCache.removeAll()
+    }
 
     // MARK: - Public
 
@@ -103,6 +111,9 @@ actor GeocoderCache {
         // und die `inFlight`-Bündelung.
         let istAntwort = error == nil || (error as? MKError)?.code == .placemarkNotFound
         if istAntwort {
+            if cache.count >= Self.maxEntries {
+                cache.removeAll(keepingCapacity: true)
+            }
             cache[key] = result
         } else if let error {
             AppLogger.app.warning(
@@ -170,6 +181,9 @@ actor GeocoderCache {
 
         let istAntwort = error == nil || (error as? MKError)?.code == .placemarkNotFound
         if istAntwort {
+            if placeCache.count >= Self.maxEntries {
+                placeCache.removeAll(keepingCapacity: true)
+            }
             placeCache[key] = result
         }
         return result

@@ -42,6 +42,14 @@ final class PhoneOrtsModell {
     private var suchIndexTask: Task<Void, Never>?
     private var suchIndexID: UInt64 = 0
 
+    isolated deinit {
+        aufbauTask?.cancel()
+        suchIndexTask?.cancel()
+        facettenTask?.cancel()
+        personenTask?.cancel()
+        einstiegeTask?.cancel()
+    }
+
     var suchIndexAktiv: Bool {
         defaults.bool(forKey: PhoneSuchIndex.aktivKey)
     }
@@ -198,11 +206,12 @@ final class PhoneOrtsModell {
         baut = true
         let vorherKatalog = neuEinlesen ? nil : katalog
         let statistikErlaubt = darf(PhoneOrtsKatalogAufbau.statistikRecht)
-        let lauf = Task<Void, Never> {
+        let lauf = Task<Void, Never> { [weak self] in
             do {
                 let ergebnis = try await PhoneOrtsKatalogAufbau.aufbauenMitMeldung(
                     apiClient: apiClient, vorher: vorherKatalog, jetzt: jetzt, statistikErlaubt: statistikErlaubt
                 )
+                guard let self, !Task.isCancelled else { return }
                 if ergebnis.statistikAbgelehnt { self.merkeAbgelehnt(PhoneOrtsKatalogAufbau.statistikRecht) }
                 let neu = ergebnis.katalog
                 // Ein Serverwechsel während des Laufs: Das Ergebnis gehört nicht mehr hierher.
@@ -214,7 +223,10 @@ final class PhoneOrtsModell {
                     self.speichere(neu)
                     self.facetten.vergissPersonen()
                 }
+            } catch is CancellationError {
+                // Regulärer Abbruch (z. B. Abmelden / Serverwechsel).
             } catch {
+                guard let self else { return }
                 AppLogger.cache.error("Ortskatalog-Aufbau gescheitert: \(error.localizedDescription, privacy: .public)")
                 // Derselbe Serverwechsel-Schutz für den Fehlerfall: Der Fehlschlag eines
                 // Laufs für den **alten** Server darf beim neuen keinen Fehler zeigen.
@@ -226,7 +238,7 @@ final class PhoneOrtsModell {
             // `aufbauID`. Noch im selben, synchronen Anschluss wie oben: Bis hierher ist
             // kein weiteres `await` mehr nötig, also kann sich kein Wartender dazwischen-
             // schieben, bevor `aufbauTask` wirklich `nil` ist.
-            if self.aufbauID == meineID {
+            if let self, self.aufbauID == meineID {
                 self.aufbauTask = nil
                 self.aufbauServer = nil
                 self.baut = false
@@ -265,7 +277,7 @@ final class PhoneOrtsModell {
         let land = neu.land.flatMap { katalog?.land($0) }
         let gespeichert = neu.istNurLand ? neu.land.flatMap { katalog?.staedteAnzahlen[$0] } : nil
         let indexSnapshot = suchIndexAktiv ? suchIndex : nil
-        facettenTask = Task { [facetten] in
+        facettenTask = Task { [weak self, facetten] in
             let gezaehlt = await facetten.laden(
                 fuer: neu,
                 katalogLand: land,
@@ -277,7 +289,7 @@ final class PhoneOrtsModell {
             // kann die Auswahl weitergezogen sein oder der Server gewechselt haben, ohne
             // dass der Task das noch mitbekommt. Nur bei exakt derselben Auswahl **und**
             // demselben Server dürfen die gezählten Städte in den Katalog zurück.
-            guard !Task.isCancelled, self.auswahl == neu, self.basis == apiClient.baseURL else { return }
+            guard let self, !Task.isCancelled, self.auswahl == neu, self.basis == apiClient.baseURL else { return }
             if let gezaehlt, let name = neu.land {
                 self.merkeStaedte(gezaehlt, land: name)
             }
@@ -319,6 +331,7 @@ final class PhoneOrtsModell {
         facettenTask?.cancel()
         personenTask?.cancel()
         aufbauID &+= 1
+        aufbauTask?.cancel()
         aufbauTask = nil
         aufbauServer = nil
         baut = false
@@ -530,6 +543,7 @@ final class PhoneOrtsModell {
     /// Alles aus den Einstiegen vergessen und laufende Läufe entwerten.
     private func vergissEinstiege() {
         einstiegeLauf &+= 1
+        einstiegeTask?.cancel()
         einstiegeTask = nil
         laedtEinstiege = false
         einstiegeSnapshot = nil
@@ -592,8 +606,9 @@ final class PhoneOrtsModell {
     /// zurücksetzen. Die eine Stelle für ``erscheint(apiClient:offline:jetzt:)`` und
     /// ``aktualisieren(apiClient:neuEinlesen:jetzt:)`` — wer zuerst kommt, liest.
     private func wechsleServer(zu apiClient: ImmichAPIClient) async {
-        basis = apiClient.baseURL
-        katalog = speicher.laden(basis: apiClient.baseURL)
+        let serverBasis = apiClient.baseURL
+        basis = serverBasis
+        katalog = nil
         aufbauFehler = nil
         facettenTask?.cancel()
         personenTask?.cancel()
@@ -603,21 +618,45 @@ final class PhoneOrtsModell {
         suchIndexLaeuft = false
         suchIndexFortschritt = nil
         suchIndexFehler = nil
-        facetten.bereiteServerVor(apiClient.baseURL)
+        facetten.bereiteServerVor(serverBasis)
         vergissEinstiege()
-        if let snapshot = einstiegeSpeicher.laden(basis: apiClient.baseURL) {
+        zuletzt = PhoneZuletztGesucht.lade(basis: serverBasis.absoluteString)
+        suchIndex = nil
+        suchIndexGroesseBytes = nil
+
+        let ladeSuchIndex = suchIndexAktiv
+        let speicher = self.speicher
+        let einstiegeSpeicher = self.einstiegeSpeicher
+        let suchIndexSpeicher = self.suchIndexSpeicher
+
+        let readTask = Task.detached(priority: .userInitiated) { () -> (PhoneOrtsKatalog?, PhoneEinstiegeSnapshot?, PhoneSuchIndex?, Int64?) in
+            if Task.isCancelled { return (nil, nil, nil, nil) }
+            let kat = speicher.laden(basis: serverBasis)
+            if Task.isCancelled { return (nil, nil, nil, nil) }
+            let snap = einstiegeSpeicher.laden(basis: serverBasis)
+            if Task.isCancelled { return (nil, nil, nil, nil) }
+            let idx = ladeSuchIndex ? suchIndexSpeicher.laden(basis: serverBasis) : nil
+            let bytes = ladeSuchIndex ? suchIndexSpeicher.dateiGroesseBytes() : nil
+            return (kat, snap, idx, bytes)
+        }
+        let (geladenKatalog, geladenSnapshot, geladenIndex, geladenBytes) = await withTaskCancellationHandler {
+            await readTask.value
+        } onCancel: {
+            readTask.cancel()
+        }
+
+        guard basis == serverBasis, !Task.isCancelled else { return }
+
+        katalog = geladenKatalog
+        if let snapshot = geladenSnapshot {
             einstiegeSnapshot = snapshot
             allePersonen = Self.sichtbar(snapshot.personen)
             personen = Array(allePersonen.prefix(12))
             jahre = snapshot.jahre
         }
-        zuletzt = PhoneZuletztGesucht.lade(basis: apiClient.baseURL.absoluteString)
-        if suchIndexAktiv {
-            suchIndex = suchIndexSpeicher.laden(basis: apiClient.baseURL)
-            suchIndexGroesseBytes = suchIndexSpeicher.dateiGroesseBytes()
-        } else {
-            suchIndex = nil
-            suchIndexGroesseBytes = nil
+        if ladeSuchIndex {
+            suchIndex = geladenIndex
+            suchIndexGroesseBytes = geladenBytes
         }
         await waehle(.leer, apiClient: apiClient)
     }

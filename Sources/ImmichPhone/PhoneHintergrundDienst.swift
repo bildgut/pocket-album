@@ -98,11 +98,11 @@ final class PhoneHintergrundDienst {
         }
 
         Task { @MainActor in
-            guard let client = connection?.apiClient,
-                  let c = container ?? (try? PhoneModelContainer.shared) else {
+            guard let client = connection?.apiClient else {
                 task.setTaskCompleted(success: true)
                 return
             }
+            let c = container ?? PhoneModelContainer.shared
 
             // Kurzer Erreichbarkeits-Check mit 6 s Timeout (kurzeFrist).
             // Wenn Tailscale aus oder Server nicht im Netz ist, sofort still abbrechen.

@@ -239,7 +239,7 @@ extension SearchQueryPlanner {
     /// weitere Chips dazu, lässt sich die Suche nicht abbilden — ein Album „Berlin und
     /// Hamburg und Favorit" träfe nie etwas.
     ///
-    /// Tag-, Album- und Umkreis-Chips haben keine Regel und fallen weg, wie bisher.
+    /// Album- und Umkreis-Chips haben keine Regel und fallen weg, wie bisher.
     /// Kamera-Chips mit Hersteller ergeben einen Hinweis statt einer Regel.
     static func smartAlbumDraft(tokens: [SearchToken]) -> Result<SmartAlbumDraft, SmartAlbumDraftProblem> {
         var rules: [SmartAlbumRuleEntry] = []
@@ -289,7 +289,9 @@ extension SearchQueryPlanner {
                 return .failure(SmartAlbumDraftProblem(
                     message: "Text im Bild kann ein Smart Album nicht abbilden."
                 ))
-            case .tag, .album, .nearby:
+            case .tag(let id, let value):
+                rule = .hasTag(id: id, value: value)
+            case .album, .nearby:
                 rule = nil
             }
             if let rule { rules.append(SmartAlbumRuleEntry(rule)) }

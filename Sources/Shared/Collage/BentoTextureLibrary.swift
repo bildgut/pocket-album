@@ -18,6 +18,14 @@ enum BentoTextureLibrary {
     private nonisolated(unsafe) static var cache: [String: CGImage] = [:]
     private nonisolated(unsafe) static var missingKeys: Set<String> = []
 
+    /// Leert den In-Memory-Textur-Cache (z. B. bei iOS Memory Warnings).
+    static func clearCache() {
+        lock.lock()
+        cache.removeAll()
+        missingKeys.removeAll()
+        lock.unlock()
+    }
+
     /// Lädt (und cacht) die Textur aus dem App-/Extension-Bundle.
     static func image(for texture: BentoSurfaceTexture, bundle: Bundle = .main) -> CGImage? {
         let cacheKey = "\(bundle.bundleIdentifier ?? "main"):\(texture.rawValue)"

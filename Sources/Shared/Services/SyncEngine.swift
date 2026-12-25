@@ -366,6 +366,7 @@ final class SyncEngine {
     func updateSessionToken(_ sessionToken: String?) {
         guard sessionToken != currentSessionToken else { return }
         currentSessionToken = sessionToken
+        syncStreamClient?.invalidate()
         if let sessionToken {
             syncStreamClient = SyncStreamClient(
                 baseURL: apiClient.baseURL,
@@ -381,7 +382,12 @@ final class SyncEngine {
     /// der neuen `apiClient.baseURL` neu auf.
     func refreshStreamClientRoute() {
         guard let sessionToken = currentSessionToken else { return }
-        syncStreamClient = SyncStreamClient(baseURL: apiClient.baseURL, sessionToken: sessionToken)
+        syncStreamClient?.invalidate()
+        syncStreamClient = SyncStreamClient(
+            baseURL: apiClient.baseURL,
+            sessionToken: sessionToken,
+            sessionConfiguration: apiClient.sessionConfiguration
+        )
     }
 
     // MARK: - Public API

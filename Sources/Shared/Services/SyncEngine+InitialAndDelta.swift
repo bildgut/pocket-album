@@ -39,6 +39,7 @@ extension SyncEngine {
             var seenCursors = Set<String>()
 
             while true {
+                try Task.checkCancellation()
                 let pageStart = Date()
                 syncStatus = "Syncing \(totalSynced.formatted()) / \(expectedTotal.formatted()) assets…"
                 syncProgress = expectedTotal > 0 ? Double(totalSynced) / Double(expectedTotal) : 0
@@ -300,6 +301,7 @@ extension SyncEngine {
             var seenCursors = Set<String>()
 
             while true {
+                try Task.checkCancellation()
                 let assetPage = try await apiClient.searchAssets(updatedAfter: lastSync, cursor: cursor, size: 1000)
 
                 let items = assetPage.items ?? []
@@ -432,6 +434,7 @@ extension SyncEngine {
                     AppLogger.sync.warning("Reconcile: \(partition.missingCandidates.count) sweep misses — verifying first \(verifyCap) this run")
                 }
                 for candidateId in partition.missingCandidates.prefix(verifyCap) {
+                    if Task.isCancelled { break }
                     do {
                         switch try await apiClient.fetchAssetServerState(id: candidateId) {
                         case .deleted, .trashed:
@@ -439,6 +442,10 @@ extension SyncEngine {
                         case .alive:
                             break // sweep miss (pagination race) — leave untouched
                         }
+                    } catch is CancellationError {
+                        break
+                    } catch let urlError as URLError where urlError.code == .cancelled {
+                        break
                     } catch {
                         unverifiedCount += 1 // transient error — leave untouched this run
                     }
@@ -530,11 +537,16 @@ extension SyncEngine {
                     }
 
                     for local in purgeCandidates.prefix(purgeCap) {
+                        if Task.isCancelled { break }
                         let verdict: DeletionReconciler.PurgeVerdict
                         do {
                             verdict = DeletionReconciler.purgeVerdict(
                                 serverState: try await apiClient.fetchAssetServerState(id: local.assetId)
                             )
+                        } catch is CancellationError {
+                            break
+                        } catch let urlError as URLError where urlError.code == .cancelled {
+                            break
                         } catch {
                             unverifiedPurgeCount += 1 // vorübergehender Fehler — unangetastet lassen
                             continue

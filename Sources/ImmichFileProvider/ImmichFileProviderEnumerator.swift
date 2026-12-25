@@ -1,4 +1,4 @@
-import FileProvider
+@preconcurrency import FileProvider
 import Foundation
 import os
 
@@ -47,7 +47,9 @@ final class ImmichFileProviderEnumerator: NSObject, NSFileProviderEnumerator, @u
             resetUsedFilenames()
         }
 
+        let observerBox = FPUncheckedSendable(value: observer)
         let task = Task {
+            let observer = observerBox.value
             do {
                 try Task.checkCancellation()
                 let syncState = await apiClient.currentSyncState()
@@ -81,6 +83,7 @@ final class ImmichFileProviderEnumerator: NSObject, NSFileProviderEnumerator, @u
     }
 
     func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) {
+        let completionBox = FPUncheckedSendable(value: completionHandler)
         let task = Task {
             uploadCoordinator?.pruneExpired()
             let state = await apiClient.currentSyncState()
@@ -92,13 +95,15 @@ final class ImmichFileProviderEnumerator: NSObject, NSFileProviderEnumerator, @u
                 webLinksEnabled: state.webLinksEnabled,
                 uploadRevision: uploadRevision
             )
-            completionHandler(anchor)
+            completionBox.value(anchor)
         }
         trackTask(task)
     }
 
     func enumerateChanges(for observer: NSFileProviderChangeObserver, from syncAnchor: NSFileProviderSyncAnchor) {
+        let observerBox = FPUncheckedSendable(value: observer)
         let task = Task {
+            let observer = observerBox.value
             let pruneResult = uploadCoordinator?.pruneExpired() ?? (deletedIDs: [], affectedParents: [])
             await uploadCoordinator?.settleFolderAlbumsIfDue()
             let state = await apiClient.currentSyncState()

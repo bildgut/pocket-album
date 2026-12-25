@@ -98,7 +98,7 @@ enum FrozenSchemaV14 {
 // MARK: - V1 (Baseline – bis 2026-06-11)
 
 enum SchemaV1: VersionedSchema {
-    static var versionIdentifier = Schema.Version(1, 0, 0)
+    static let versionIdentifier = Schema.Version(1, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -119,7 +119,7 @@ enum SchemaV1: VersionedSchema {
 // MARK: - V2 (2026-06-12 – SmartAlbumFolder + SmartAlbum.folderID/sortIndex)
 
 enum SchemaV2: VersionedSchema {
-    static var versionIdentifier = Schema.Version(2, 0, 0)
+    static let versionIdentifier = Schema.Version(2, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -141,7 +141,7 @@ enum SchemaV2: VersionedSchema {
 // MARK: - V3 (2026-06-15 – Apple Photos retry queue)
 
 enum SchemaV3: VersionedSchema {
-    static var versionIdentifier = Schema.Version(3, 0, 0)
+    static let versionIdentifier = Schema.Version(3, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -164,7 +164,7 @@ enum SchemaV3: VersionedSchema {
 // MARK: - V4 (2026-07-09 – ApplePhotosAssetMapping.lastUploadedFileSize)
 
 enum SchemaV4: VersionedSchema {
-    static var versionIdentifier = Schema.Version(4, 0, 0)
+    static let versionIdentifier = Schema.Version(4, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -187,7 +187,7 @@ enum SchemaV4: VersionedSchema {
 // MARK: - V5 (2026-07-25 – ApplePhotosIgnoredAsset)
 
 enum SchemaV5: VersionedSchema {
-    static var versionIdentifier = Schema.Version(5, 0, 0)
+    static let versionIdentifier = Schema.Version(5, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -211,7 +211,7 @@ enum SchemaV5: VersionedSchema {
 // MARK: - V6 (2026-07-27 – GeoIgnoredAsset)
 
 enum SchemaV6: VersionedSchema {
-    static var versionIdentifier = Schema.Version(6, 0, 0)
+    static let versionIdentifier = Schema.Version(6, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -236,7 +236,7 @@ enum SchemaV6: VersionedSchema {
 // MARK: - V7 (2026-07-27 – DupeIgnoredPair)
 
 enum SchemaV7: VersionedSchema {
-    static var versionIdentifier = Schema.Version(7, 0, 0)
+    static let versionIdentifier = Schema.Version(7, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -260,7 +260,7 @@ enum SchemaV7: VersionedSchema {
 }
 
 enum SchemaV8: VersionedSchema {
-    static var versionIdentifier = Schema.Version(8, 0, 0)
+    static let versionIdentifier = Schema.Version(8, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -287,7 +287,7 @@ enum SchemaV8: VersionedSchema {
 // MARK: - V9 (2026-08-09 – OfflinePin)
 
 enum SchemaV9: VersionedSchema {
-    static var versionIdentifier = Schema.Version(9, 0, 0)
+    static let versionIdentifier = Schema.Version(9, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -315,7 +315,7 @@ enum SchemaV9: VersionedSchema {
 // MARK: - V10 (2026-08-10 – TripIgnoredAsset)
 
 enum SchemaV10: VersionedSchema {
-    static var versionIdentifier = Schema.Version(10, 0, 0)
+    static let versionIdentifier = Schema.Version(10, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -344,7 +344,7 @@ enum SchemaV10: VersionedSchema {
 // MARK: - V11 (2026-08-11 – RawDevelopState + DevelopPreset)
 
 enum SchemaV11: VersionedSchema {
-    static var versionIdentifier = Schema.Version(11, 0, 0)
+    static let versionIdentifier = Schema.Version(11, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -375,7 +375,7 @@ enum SchemaV11: VersionedSchema {
 // MARK: - V12 (2026-08-14 – LandmarkFinding)
 
 enum SchemaV12: VersionedSchema {
-    static var versionIdentifier = Schema.Version(12, 0, 0)
+    static let versionIdentifier = Schema.Version(12, 0, 0)
     static var models: [any PersistentModel.Type] {
         [
             CachedAsset.self,
@@ -407,7 +407,7 @@ enum SchemaV12: VersionedSchema {
 // MARK: - V13 (2026-08-16 – ApplePhotoDeletionFinding)
 
 enum SchemaV13: VersionedSchema {
-    static var versionIdentifier = Schema.Version(13, 0, 0)
+    static let versionIdentifier = Schema.Version(13, 0, 0)
     static var models: [any PersistentModel.Type] {
         SchemaV12.models + [ApplePhotoDeletionFinding.self]
     }
@@ -416,7 +416,7 @@ enum SchemaV13: VersionedSchema {
 // MARK: - V14 (2026-09-24 – InfoBildBefund)
 
 enum SchemaV14: VersionedSchema {
-    static var versionIdentifier = Schema.Version(14, 0, 0)
+    static let versionIdentifier = Schema.Version(14, 0, 0)
     static var models: [any PersistentModel.Type] {
         SchemaV13.models + [InfoBildBefund.self]
     }
@@ -425,7 +425,7 @@ enum SchemaV14: VersionedSchema {
 // MARK: - V15 (2026-12-20 – CachedAlbum.isPinned)
 
 enum SchemaV15: VersionedSchema {
-    static var versionIdentifier = Schema.Version(15, 0, 0)
+    static let versionIdentifier = Schema.Version(15, 0, 0)
     static var models: [any PersistentModel.Type] {
         SchemaV14.models.map { $0 == FrozenSchemaV14.CachedAlbum.self ? CachedAlbum.self : $0 }
     }

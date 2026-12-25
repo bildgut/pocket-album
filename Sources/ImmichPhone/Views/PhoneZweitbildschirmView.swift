@@ -26,6 +26,7 @@ import SwiftUI
 struct PhoneZweitbildschirmView: View {
 
     let buehne: PhoneBuehne
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Immer Konstanten, nie Text-Literale: SwiftUI parst `Text`-Literale als
     // Markdown (siehe `PhoneAlbumTile`).
@@ -58,7 +59,7 @@ struct PhoneZweitbildschirmView: View {
                 ruhezustand
             }
         }
-        .animation(.easeInOut(duration: 0.35), value: buehne.bild)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: buehne.bild)
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)

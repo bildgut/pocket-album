@@ -346,7 +346,8 @@ final class PhoneViewerHost {
             onFavoritGeaendert: onFavoritGeaendert
         )
 
-        if let tileFrame = activeSources.visibleFrame(for: assetId, in: hostBounds),
+        if !UIAccessibility.isReduceMotionEnabled,
+           let tileFrame = activeSources.visibleFrame(for: assetId, in: hostBounds),
            let image = imageLookup(assetId, apiClient, pipeline) {
             let destination = Self.fittedFrame(imageSize: image.size, in: hostBounds)
             session.flight = ViewerFlight(
@@ -364,13 +365,18 @@ final class PhoneViewerHost {
 
         Task { @MainActor [weak self] in
             guard let self, self.activeSession?.id == session.id, !session.isClosing else { return }
-            withAnimation(ViewerFlight.animation) {
-                session.flight?.landed = true
+            if UIAccessibility.isReduceMotionEnabled {
+                session.flight = nil
                 session.isOpen = true
-            } completion: {
-                Task { @MainActor in
-                    guard self.activeSession?.id == session.id, !session.isClosing else { return }
-                    session.flight = nil
+            } else {
+                withAnimation(ViewerFlight.animation) {
+                    session.flight?.landed = true
+                    session.isOpen = true
+                } completion: {
+                    Task { @MainActor in
+                        guard self.activeSession?.id == session.id, !session.isClosing else { return }
+                        session.flight = nil
+                    }
                 }
             }
         }
@@ -397,7 +403,8 @@ final class PhoneViewerHost {
 
         switch transition {
         case .flightToTile(_, let tileFrame):
-            if let image = imageLookup(targetId, session.apiClient, session.pipeline) {
+            if !UIAccessibility.isReduceMotionEnabled,
+               let image = imageLookup(targetId, session.apiClient, session.pipeline) {
                 let origin = Self.fittedFrame(imageSize: image.size, in: hostBounds)
                 session.flight = ViewerFlight(
                     assetId: targetId,
@@ -416,13 +423,19 @@ final class PhoneViewerHost {
 
         Task { @MainActor [weak self] in
             guard let self, self.activeSession?.id == session.id else { return }
-            withAnimation(ViewerFlight.animation) {
-                session.flight?.landed = true
+            if UIAccessibility.isReduceMotionEnabled {
+                session.flight = nil
                 session.isOpen = false
-            } completion: {
-                Task { @MainActor in
-                    if self.activeSession?.id == session.id {
-                        self.activeSession = nil
+                self.activeSession = nil
+            } else {
+                withAnimation(ViewerFlight.animation) {
+                    session.flight?.landed = true
+                    session.isOpen = false
+                } completion: {
+                    Task { @MainActor in
+                        if self.activeSession?.id == session.id {
+                            self.activeSession = nil
+                        }
                     }
                 }
             }

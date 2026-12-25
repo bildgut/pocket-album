@@ -399,7 +399,7 @@ final class PhonePromiseLinkActivity: UIActivity, @unchecked Sendable {
 
 // MARK: - Promise Downloads & Lokaler Fast-Path
 
-private final class PhonePromiseDownloads: @unchecked Sendable {
+final class PhonePromiseDownloads: @unchecked Sendable {
     static let log = Logger(subsystem: "com.ralksta.pocketalbum", category: "share")
     private static let folderPrefix = "ImmichShare-"
     private static let maxAge: TimeInterval = 3600

@@ -260,7 +260,7 @@ struct PhoneAssetView: View {
                 .ignoresSafeArea()
                 .scaleEffect(dragScale)
                 .offset(closeDrag ?? .zero)
-                .onChange(of: eintraege.map(\.id)) {
+                .onChange(of: Self.entriesFingerprint(eintraege)) {
                     seiten = PhoneEinzelbildSeiten.abgleich(alt: seiten, neu: eintraege, aktuell: aktuelleId)
                 }
             }
@@ -410,6 +410,17 @@ struct PhoneAssetView: View {
     }
 
     // MARK: - Drag-Down- & Pinch-Out-Dismiss
+
+    /// Allokationsfreier Struktur-Fingerabdruck (erkennt Hinzufügen, Löschen und Umordnen,
+    /// ohne bei jedem `body`-Durchlauf ein komplettes `[String]`-Array anzulegen).
+    private static func entriesFingerprint(_ eintraege: [PhoneAlbumGridEintrag]) -> Int {
+        var hasher = Hasher()
+        hasher.combine(eintraege.count)
+        for eintrag in eintraege {
+            hasher.combine(eintrag.id)
+        }
+        return hasher.finalize()
+    }
 
     private func handleDismissDragChanged(_ translation: CGSize) {
         guard !isCurrentPageZoomed, !videoPlayback.isScrubbing else { return }

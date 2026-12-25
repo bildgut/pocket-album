@@ -1,3 +1,4 @@
+import Nuke
 import SwiftUI
 
 @main
@@ -58,6 +59,15 @@ struct ImmichPhoneApp: App {
                                                 container: PhoneModelContainer.shared))
                 .modifier(PhoneDriveLifecycleModifier(connection: connectionManager,
                                                       driveService: PhoneDriveService.shared))
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    ImageCache.shared.removeAll()
+                    ThumbhashDecoder.clearCache()
+                    FilmLookRenderer.clearCache()
+                    FarbCube.clearCache()
+                    RawDevelopEngine.clearCubeCache()
+                    BentoTextureLibrary.clearCache()
+                    Task { await GeocoderCache.shared.clearCache() }
+                }
         }
         .modelContainer(PhoneModelContainer.shared)
     }

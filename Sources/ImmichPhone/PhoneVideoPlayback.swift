@@ -442,6 +442,10 @@ final class PhoneVideoPlayback {
         return read
     }
 
+    isolated deinit {
+        release()
+    }
+
     // MARK: - Cleanup
 
     private func release() {

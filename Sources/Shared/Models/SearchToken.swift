@@ -174,12 +174,12 @@ enum SearchToken: Equatable, Identifiable, Codable {
 
     /// Millisekundengenau mit `Z`-Suffix — das Format, das Immich für `takenAfter`
     /// und `takenBefore` erwartet.
-    static let isoUTC: ISO8601DateFormatter = {
+    static var isoUTC: ISO8601DateFormatter {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         f.timeZone = TimeZone(identifier: "UTC")
         return f
-    }()
+    }
 }
 
 // MARK: - SavedSearch

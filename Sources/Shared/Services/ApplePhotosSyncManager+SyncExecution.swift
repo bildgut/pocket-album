@@ -90,15 +90,20 @@ extension ApplePhotosSyncManager {
                 id: \.localIdentifier
             )
             if !laufKandidaten.isEmpty {
+                struct MainActorValueBox<Value>: @unchecked Sendable { let value: Value }
+                let mappingsBox = MainActorValueBox(value: mappings)
                 try await withThrowingTaskGroup(of: (ApplePhotoCandidate, ApplePhotoProcessResult).self) { group in
                     var iterator = laufKandidaten.makeIterator()
                     for _ in 0..<self.uploadManager.maxConcurrent {
-                        if !self.anhaltenAngefordert, let candidate = iterator.next() {
+                        if !self.anhaltenAngefordert && !Task.isCancelled, let candidate = iterator.next() {
                             group.addTask { @MainActor in
+                                if Task.isCancelled || self.abbruchAngefordert {
+                                    return (candidate, .abgebrochen)
+                                }
                                 let result = await self.processCandidate(
                                     candidate,
                                     localIndex: localIndex,
-                                    mappings: mappings,
+                                    mappings: mappingsBox.value,
                                     runDirectory: runDirectory
                                 )
                                 return (candidate, result)
@@ -110,12 +115,15 @@ extension ApplePhotosSyncManager {
                             newlyMappedLocalIdentifiers.insert(candidate.localIdentifier)
                             syncedImmichIdByLocalId[candidate.localIdentifier] = immichId
                         }
-                        if !self.anhaltenAngefordert, let nextCandidate = iterator.next() {
+                        if !self.anhaltenAngefordert && !Task.isCancelled, let nextCandidate = iterator.next() {
                             group.addTask { @MainActor in
+                                if Task.isCancelled || self.abbruchAngefordert {
+                                    return (nextCandidate, .abgebrochen)
+                                }
                                 let result = await self.processCandidate(
                                     nextCandidate,
                                     localIndex: localIndex,
-                                    mappings: mappings,
+                                    mappings: mappingsBox.value,
                                     runDirectory: runDirectory
                                 )
                                 return (nextCandidate, result)
@@ -347,7 +355,14 @@ extension ApplePhotosSyncManager {
                 if attempt < maxPerAssetAttempts - 1 {
                     let delay = perAssetRetryDelays[min(attempt, perAssetRetryDelays.count - 1)]
                     AppLogger.upload.warning("AppleSync: \(candidate.originalFilename) failed on attempt \(attempt + 1)/\(self.maxPerAssetAttempts): \(error.localizedDescription) — retrying in \(Int(delay))s")
-                    try? await Task.sleep(for: .seconds(delay))
+                    do {
+                        try await Task.sleep(for: .seconds(delay))
+                    } catch {
+                        return .abgebrochen
+                    }
+                    if abbruchAngefordert || Task.isCancelled {
+                        return .abgebrochen
+                    }
                     continue
                 }
 

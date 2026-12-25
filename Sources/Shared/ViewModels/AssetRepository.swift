@@ -366,6 +366,11 @@ final class AssetRepository {
     /// only cause a single final recompute (debounce).
     private var derivedStateTask: Task<Void, Never>?
 
+    isolated deinit {
+        cacheLoadTask?.cancel()
+        derivedStateTask?.cancel()
+    }
+
     func recomputeDerivedArrays() {
         // Cancel any pending recompute — only the last one matters.
         derivedStateTask?.cancel()
@@ -375,7 +380,7 @@ final class AssetRepository {
 
         derivedStateTask = Task {
             // Run all SQLite queries off the main thread.
-            let result = await Task.detached(priority: .userInitiated) { [gridIndex] () -> (favs: [Asset], vids: [Asset], panos: [Asset], libSub: String, favSub: String) in
+            let detached = Task.detached(priority: .userInitiated) { [gridIndex] () -> (favs: [Asset], vids: [Asset], panos: [Asset], libSub: String, favSub: String) in
                 await pendingWrites?.value
                 if gridIndex.countVisible() > 0 {
                     let derived = gridIndex.loadDerivedCollections()
@@ -389,7 +394,12 @@ final class AssetRepository {
                     let panos = snapshot.filter { MediaType.panoramas.matches($0) }
                     return (favs, vids, panos, "", "")
                 }
-            }.value
+            }
+            let result = await withTaskCancellationHandler {
+                await detached.value
+            } onCancel: {
+                detached.cancel()
+            }
 
             guard !Task.isCancelled else { return }
 

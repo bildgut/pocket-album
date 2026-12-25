@@ -693,8 +693,8 @@ actor ImmichFileProviderAPIClient: ImmichFileProviderUploading {
         }
 
         let fileSize = (try? ResumableUploadClient.fileSize(at: fileURL)) ?? 0
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let createdAtISO = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(createdAt)
+        let modifiedAtISO = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(modifiedAt)
 
         return try await performWithFailover { baseURL, credential in
             if fileSize >= ResumableUploadClient.defaultThresholdBytes,
@@ -709,8 +709,8 @@ actor ImmichFileProviderAPIClient: ImmichFileProviderUploading {
                     let decoded = try await resumable.uploadFile(
                         fileURL: fileURL,
                         fileName: filename,
-                        fileCreatedAt: iso.string(from: createdAt),
-                        fileModifiedAt: iso.string(from: modifiedAt)
+                        fileCreatedAt: createdAtISO,
+                        fileModifiedAt: modifiedAtISO
                     )
                     return decoded.id
                 } catch ResumableUploadError.unsupportedByServer {

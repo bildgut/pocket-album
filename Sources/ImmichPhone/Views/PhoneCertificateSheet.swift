@@ -13,13 +13,17 @@ struct PhoneCertificateSheet: View {
         refusal.trustedUntilNow != nil
     }
 
-    private var validityText: String? {
+    private static let validityDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
+        return formatter
+    }()
+
+    private var validityText: String? {
         switch (refusal.notBefore, refusal.notAfter) {
         case (.some(let start), .some(let end)):
-            return "\(formatter.string(from: start)) – \(formatter.string(from: end))"
+            return "\(Self.validityDateFormatter.string(from: start)) – \(Self.validityDateFormatter.string(from: end))"
         case (.none, .some(let end)):
             return end.formatted(date: .abbreviated, time: .omitted)
         case (.some(let start), .none):

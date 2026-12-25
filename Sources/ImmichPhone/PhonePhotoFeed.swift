@@ -387,6 +387,7 @@ final class PhonePhotoFeed {
         let vorher = eintraege.count
         var seitenDiesenLauf = 0
         while hatMehr && eintraege.count == vorher && seitenDiesenLauf < Self.maxSeitenJeLauf {
+            if Task.isCancelled { return }
             // Vor dem `do`, damit der `catch`-Zweig sie noch sieht: Nach einem
             // dazwischengekommenen Neuladen wären Cursor und Zähler die des
             // *neuen* Laufs und damit die falschen Werte.
@@ -441,6 +442,10 @@ final class PhonePhotoFeed {
 
                 assets.append(contentsOf: ungesehene)
                 await fuegeHinzuInkrementell(ungesehene, meinLauf: meineGeneration)
+            } catch is CancellationError {
+                return
+            } catch let urlError as URLError where urlError.code == .cancelled {
+                return
             } catch {
                 // Nicht verschlucken: Die Ansicht zeigt `fehler` als
                 // Vollflächen-Zustand (noch nichts geladen) oder als Fußzeile

@@ -3,7 +3,7 @@ import Foundation
 /// Reads dev config from .env file in the project root.
 /// Format: KEY=VALUE, one per line. Lines starting with # are ignored.
 enum DevConfig {
-    private static var values: [String: String] = {
+    private static let values: [String: String] = {
         // Look for .env relative to the executable
         let paths = [
             FileManager.default.currentDirectoryPath + "/.env",

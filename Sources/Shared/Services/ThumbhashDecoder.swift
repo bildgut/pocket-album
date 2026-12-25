@@ -7,16 +7,26 @@ enum ThumbhashDecoder {
 
     private static let srgbColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    private static let cache: NSCache<NSString, PlatformImage> = {
-        let c = NSCache<NSString, PlatformImage>()
-        c.countLimit = 5000
-        return c
-    }()
+    private final class CacheBox: @unchecked Sendable {
+        let storage: NSCache<NSString, PlatformImage> = {
+            let c = NSCache<NSString, PlatformImage>()
+            c.countLimit = 5000
+            c.totalCostLimit = 8 * 1024 * 1024 // 8 MB
+            return c
+        }()
+    }
+
+    private static let cacheBox = CacheBox()
+
+    /// Leert den In-Memory-Thumbhash-Cache (z. B. bei iOS Memory Warnings).
+    static func clearCache() {
+        cacheBox.storage.removeAllObjects()
+    }
 
     /// Return a previously-decoded image from the cache without computing anything.
     /// O(1) and safe to call on the main thread. Returns nil on cache miss.
     static func cachedImage(for base64: String) -> PlatformImage? {
-        cache.object(forKey: base64 as NSString)
+        cacheBox.storage.object(forKey: base64 as NSString)
     }
 
     /// Extrahiert die dominante DC-Grundfarbe eines ThumbHash direkt als `CGColor` —
@@ -39,7 +49,7 @@ enum ThumbhashDecoder {
     /// Safe to call on any thread — pure computation, no UIKit/AppKit interaction.
     static func decode(base64: String) -> PlatformImage? {
         let key = base64 as NSString
-        if let cached = cache.object(forKey: key) {
+        if let cached = cacheBox.storage.object(forKey: key) {
             return cached
         }
         guard let data = Data(base64Encoded: base64), data.count >= 5 else { return nil }
@@ -97,7 +107,7 @@ enum ThumbhashDecoder {
         guard let cgImage = ctx.makeImage() else { return nil }
         let image = PlatformImage.fromCGImage(cgImage, width: width, height: height)
 
-        cache.setObject(image, forKey: key)
+        cacheBox.storage.setObject(image, forKey: key, cost: width * height * 4)
         return image
     }
 }

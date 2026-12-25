@@ -13,6 +13,7 @@ struct PhoneSwipeKarte: View {
 
     @Environment(ConnectionManager.self) private var connection
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var dragOffset: CGSize = .zero
     @State private var entscheidungAbgeschickt = false
@@ -57,8 +58,17 @@ struct PhoneSwipeKarte: View {
                 .allowsHitTesting(false)
         }
         .scaleEffect(max(1.0, min(4.0, kneifSkalierung)))
-        .offset(x: istObersteKarte ? dragOffset.width : 0, y: istObersteKarte ? dragOffset.height * 0.25 : 0)
-        .rotationEffect(.degrees(istObersteKarte ? Double(dragOffset.width / 22) : 0))
+        .offset(x: (istObersteKarte && !reduceMotion) ? dragOffset.width : 0, y: (istObersteKarte && !reduceMotion) ? dragOffset.height * 0.25 : 0)
+        .rotationEffect(.degrees((istObersteKarte && !reduceMotion) ? Double(dragOffset.width / 22) : 0))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(datumAnzeige)
+        .accessibilityHint(String(localized: "Double tap or use actions to decide on this photo."))
+        .accessibilityAction(named: String(localized: "Keep")) {
+            onEntscheidung(.rechts)
+        }
+        .accessibilityAction(named: String(localized: "Trash")) {
+            onEntscheidung(.links)
+        }
         .simultaneousGesture(
             MagnifyGesture()
                 .updating($kneifSkalierung) { value, state, _ in
@@ -186,8 +196,12 @@ struct PhoneSwipeKarte: View {
                 } else if x < -Self.schwellenAbstand || predictedX < -Self.vorhersageSchwelle {
                     schliesseAb(.links)
                 } else {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                    if reduceMotion {
                         dragOffset = .zero
+                    } else {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                            dragOffset = .zero
+                        }
                     }
                 }
             }
@@ -196,6 +210,10 @@ struct PhoneSwipeKarte: View {
     private func schliesseAb(_ entscheidung: PhoneSwipeEntscheidung) {
         entscheidungAbgeschickt = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if reduceMotion {
+            onEntscheidung(entscheidung)
+            return
+        }
         let zielX: CGFloat = entscheidung == .rechts ? 540 : -540
         withAnimation(.easeOut(duration: 0.18)) {
             dragOffset = CGSize(width: zielX, height: dragOffset.height)

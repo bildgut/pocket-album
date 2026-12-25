@@ -234,7 +234,7 @@ final class ApplePhotosSyncManager {
     ) async {
         // Ein Tages-Fenster deckt nicht zwingend alles seit dem letzten Sync ab —
         // die Baseline darf dann nicht fortgeschrieben werden, sonst gehen Fotos verloren.
-        await runSync(
+        _ = await runSync(
             forceFullSync: forceFullSync,
             recentDays: recentDays,
             selectedLocalIdentifiers: nil,

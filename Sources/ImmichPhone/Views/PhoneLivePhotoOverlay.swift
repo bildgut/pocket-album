@@ -333,6 +333,10 @@ final class PhoneLivePhotoController {
 
     // MARK: - Teardown & Release
 
+    isolated deinit {
+        release()
+    }
+
     /// Gibt alle laufenden Downloads, Prefetches, Observer und den `AVPlayer` beim Verlassen frei.
     func release() {
         released = true

@@ -71,7 +71,7 @@ final class PhoneBuehne {
     /// ``PhoneDiashowRolle/fuer(zweitbildschirmAngeschlossen:)``.
     var angeschlossen: Bool { szenen > 0 }
 
-    private init() {}
+    init() {}
 
     func szeneKam() {
         szenen += 1

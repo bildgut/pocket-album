@@ -239,7 +239,7 @@ struct ResumableUploadClient: Sendable {
             if let serverMax = RFC9651.parseMaxAppendSize(from: startHTTP.value(forHTTPHeaderField: "Upload-Limit")) {
                 activeChunkSize = min(activeChunkSize, serverMax)
             }
-            var offset = firstEnd
+            let offset = firstEnd
             onProgress?(offset, totalSize)
             return try await resumeLoop(
                 uploadURL: uploadURL,

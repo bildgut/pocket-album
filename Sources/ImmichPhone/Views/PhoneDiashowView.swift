@@ -109,6 +109,8 @@ struct PhoneDiashowView: View {
     private static let pauseLabel = String(localized: "Pause")
     private static let weiterLabel = String(localized: "Play")
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Group {
             if rolle.zeigtBildGross {
@@ -120,8 +122,8 @@ struct PhoneDiashowView: View {
         // Überblendet den Bildwechsel, statt hart umzuschalten — zusammen mit
         // dem Vorladen ist das der Unterschied zwischen „Diashow" und
         // „Bilderfolge mit schwarzen Zwischenbildern".
-        .animation(.easeInOut(duration: 0.35), value: folge.position)
-        .animation(.easeInOut(duration: 0.2), value: zeigtBedienung)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: folge.position)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: zeigtBedienung)
         // Beides hängt an der Rolle: Auf dem Fernseher soll nichts stehen als
         // das Bild — auf einer Fernbedienung ist die Uhrzeit dagegen eher
         // nützlich, und der Home-Indikator gehört dorthin, wo bedient wird.

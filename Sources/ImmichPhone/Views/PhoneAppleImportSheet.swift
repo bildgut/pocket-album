@@ -210,9 +210,12 @@ struct PhoneAppleImportSheet: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.semibold))
+                    .frame(minWidth: 36, minHeight: 36)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
+            .accessibilityLabel(String(localized: "Dismiss"))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -518,24 +521,25 @@ private struct PhoneAppleThumbnailTile: View {
     @State private var requestId: PHImageRequestID = PHInvalidImageRequestID
 
     var body: some View {
-        GeometryReader { geo in
-            let side = geo.size.width
-            ZStack {
-                if let bild {
-                    Image(uiImage: bild)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: side, height: side)
-                        .clipped()
-                } else {
-                    Rectangle()
-                        .fill(.secondary.opacity(0.16))
-                }
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                ZStack {
+                    if let bild {
+                        Image(uiImage: bild)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Rectangle()
+                            .fill(.secondary.opacity(0.16))
+                    }
 
-                if ausgewaehlt {
-                    Color.black.opacity(0.18)
+                    if ausgewaehlt {
+                        Color.black.opacity(0.18)
+                    }
                 }
             }
+            .clipped()
             .overlay(alignment: .topTrailing) {
                 if ausgewaehlt {
                     Image(systemName: "checkmark.circle.fill")
@@ -575,8 +579,11 @@ private struct PhoneAppleThumbnailTile: View {
                 }
             }
             .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityTitle)
+            .accessibilityAddTraits(ausgewaehlt ? [.isButton, .isSelected] : [.isButton])
             .onAppear {
-                ladeThumbnail(groesse: side)
+                ladeThumbnail()
             }
             .onDisappear {
                 if requestId != PHInvalidImageRequestID {
@@ -584,8 +591,23 @@ private struct PhoneAppleThumbnailTile: View {
                     requestId = PHInvalidImageRequestID
                 }
             }
+    }
+
+    private var accessibilityTitle: String {
+        var parts = [kandidat.dateiname]
+        if let dauer = kandidat.dauerKurz {
+            parts.append(dauer)
         }
-        .aspectRatio(1, contentMode: .fit)
+        if kandidat.istLivePhoto {
+            parts.append("Live Photo")
+        }
+        switch kandidat.status {
+        case .bereitsAufServer: parts.append(String(localized: "Already on Server"))
+        case .nurInICloud: parts.append(String(localized: "In iCloud"))
+        case .fehler: parts.append(String(localized: "Error"))
+        case .wirdGeprueft, .neu: break
+        }
+        return parts.joined(separator: ", ")
     }
 
     @ViewBuilder
@@ -611,25 +633,31 @@ private struct PhoneAppleThumbnailTile: View {
         }
     }
 
-    private func ladeThumbnail(groesse: CGFloat) {
+    private func ladeThumbnail() {
         guard bild == nil, requestId == PHInvalidImageRequestID else { return }
-        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [kandidat.id], options: nil)
-        guard let asset = fetched.firstObject else { return }
+        let localId = kandidat.id
         let scale = UITraitCollection.current.displayScale
-        let target = CGSize(width: max(120, groesse * scale), height: max(120, groesse * scale))
-        let optionen = PHImageRequestOptions()
-        optionen.deliveryMode = .opportunistic
-        optionen.resizeMode = .fast
-        optionen.isNetworkAccessAllowed = true
-        requestId = PHImageManager.default().requestImage(
-            for: asset,
-            targetSize: target,
-            contentMode: .aspectFill,
-            options: optionen
-        ) { image, _ in
-            if let image {
-                Task { @MainActor in
-                    bild = image
+        let targetSide = min(480, max(240, 140 * scale))
+        let target = CGSize(width: targetSide, height: targetSide)
+        Task { @MainActor in
+            let asset = await Task.detached(priority: .userInitiated) {
+                PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil).firstObject
+            }.value
+            guard let asset, bild == nil, requestId == PHInvalidImageRequestID else { return }
+            let optionen = PHImageRequestOptions()
+            optionen.deliveryMode = .opportunistic
+            optionen.resizeMode = .fast
+            optionen.isNetworkAccessAllowed = true
+            requestId = PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: target,
+                contentMode: .aspectFill,
+                options: optionen
+            ) { image, _ in
+                if let image {
+                    Task { @MainActor in
+                        bild = image
+                    }
                 }
             }
         }

@@ -148,7 +148,7 @@ final class PhoneAppleImportModell {
 
             self.scanPhase = .prueft(geprueft: 0, gesamt: rohKandidaten.count)
             let dienst = PhoneAppleImportDienst(quelle: self.photoQuelle, apiClient: apiClient)
-            let geprueft = await dienst.pruefeKandidaten(rohKandidaten) { geprueftAnzahl, gesamtAnzahl in
+            let geprueft = await dienst.pruefeKandidaten(rohKandidaten) { [weak self] geprueftAnzahl, gesamtAnzahl in
                 Task { @MainActor [weak self] in
                     guard let self, self.scanLauf == meinLauf else { return }
                     self.scanPhase = .prueft(geprueft: geprueftAnzahl, gesamt: gesamtAnzahl)

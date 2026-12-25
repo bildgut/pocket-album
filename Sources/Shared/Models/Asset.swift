@@ -331,12 +331,10 @@ struct Asset: Identifiable, Hashable, Sendable, Codable {
 
     // MARK: - Cached Formatters (avoid per-call allocation in hot paths)
 
-    private static let isoFormatter: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
+    private static let isoStyleFractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let isoStylePlain = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
 
+    private static let detailDateLock = NSLock()
     private static let detailDateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "de_DE")
@@ -479,12 +477,6 @@ struct Asset: Identifiable, Hashable, Sendable, Codable {
     /// Stellen im Code fangen genau das mit einem Rückfall ab
     /// (`AlbumSyncManager.parseISODate`, `UploadManager:1512`,
     /// `AlbumsSidebarSection:489`); hier fehlte er.
-    private static let isoFormatterWithoutFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
-
     /// Aufnahmezeitpunkt aus einem ISO-8601-String des Servers.
     ///
     /// Nimmt beide Schreibweisen an, mit und ohne Millisekunden. Zuvor nur mit —
@@ -495,13 +487,16 @@ struct Asset: Identifiable, Hashable, Sendable, Codable {
     /// `FavoritesSyncManager.findOnServer`, wo ein Fehlschlag das Foto als „nicht
     /// auf dem Server" einstuft und **erneut hochlädt**.
     static func createdDate(from string: String) -> Date? {
-        isoFormatter.date(from: string) ?? isoFormatterWithoutFractional.date(from: string)
+        if let date = try? isoStyleFractional.parse(string) {
+            return date
+        }
+        return try? isoStylePlain.parse(string)
     }
 
     /// ISO-8601-String im Server-Format (UTC, mit Millisekunden) — lexikografisch
     /// vergleichbar mit `fileCreatedAt`.
     static func isoString(from date: Date) -> String {
-        isoFormatter.string(from: date)
+        isoStyleFractional.format(date)
     }
 
     var createdDate: Date? {
@@ -532,6 +527,8 @@ struct Asset: Identifiable, Hashable, Sendable, Codable {
     /// halten und erst bei Bedarf formatieren (VoiceOver-Beschriftung im Raster).
     static func detailDateString(fromISO iso: String) -> String {
         guard let date = createdDate(from: iso) else { return "" }
+        detailDateLock.lock()
+        defer { detailDateLock.unlock() }
         return detailDateFormatter.string(from: date)
     }
 

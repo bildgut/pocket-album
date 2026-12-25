@@ -4,6 +4,11 @@ import Foundation
 import UniformTypeIdentifiers
 import os
 
+/// Transport-Wrapper für nicht-`Sendable` Objective-C-Callback-Objekte der FileProvider-API.
+struct FPUncheckedSendable<Value>: @unchecked Sendable {
+    let value: Value
+}
+
 // MARK: - Item-Identifier-Schema
 
 /// Deterministische `NSFileProviderItemIdentifier`-Abbildung für Immich-Ordner und -Assets.
@@ -484,17 +489,8 @@ final class ImmichFileProviderItem: NSObject, NSFileProviderItem {
 // MARK: - Fabrik & Kollisionsauflösung
 
 enum ImmichProviderItemBuilder {
-    private static let isoWithFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    private static let isoBasic: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
+    private static let isoStyleFractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let isoStyleBasic = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
 
     private static let monthDisplayFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -522,7 +518,7 @@ enum ImmichProviderItemBuilder {
 
     static func parseISO8601(_ value: String?) -> Date? {
         guard let value, !value.isEmpty else { return nil }
-        return isoWithFractional.date(from: value) ?? isoBasic.date(from: value)
+        return (try? isoStyleFractional.parse(value)) ?? (try? isoStyleBasic.parse(value))
     }
 
     static func staticMetadata(for identifier: ImmichFPIdentifier, uploadEnabled: Bool = false) -> ImmichProviderMetadata? {
@@ -952,6 +948,7 @@ final class ImmichFileProviderMetadataCache: @unchecked Sendable {
     }
 
     private static let maxEntries = 20_000
+    private static let maxContainerCacheEntries = 100
     private static let containerTTL: TimeInterval = 45
     private static let logger = Logger(subsystem: "com.ralksta.immichmac", category: "FileProviderCache")
 
@@ -998,13 +995,27 @@ final class ImmichFileProviderMetadataCache: @unchecked Sendable {
         nextCursor: String?,
         configUpdatedAt: Date?
     ) {
+        let now = Date()
         lock.lock()
+        containerCache = containerCache.filter { _, entry in
+            now.timeIntervalSince(entry.timestamp) < Self.containerTTL
+        }
         containerCache[key] = ContainerCacheEntry(
             items: items,
             nextCursor: nextCursor,
-            timestamp: Date(),
+            timestamp: now,
             configUpdatedAt: configUpdatedAt
         )
+        if containerCache.count > Self.maxContainerCacheEntries {
+            let overflow = containerCache.count - Self.maxContainerCacheEntries
+            let oldestKeys = containerCache
+                .sorted { $0.value.timestamp < $1.value.timestamp }
+                .prefix(overflow)
+                .map(\.key)
+            for oldKey in oldestKeys {
+                containerCache.removeValue(forKey: oldKey)
+            }
+        }
         lock.unlock()
     }
 
@@ -1178,14 +1189,30 @@ final class ImmichFileProviderThumbnailCache: @unchecked Sendable {
         appGroupCacheDirectoryURL: FileProviderSharedConfigStore.thumbnailCacheDirectoryURL()
     )
 
+    #if os(iOS)
+    static let defaultMaxMemoryCost = 12 * 1024 * 1024
+    static let defaultMaxDiskBytes: Int64 = 50 * 1024 * 1024
+    #else
+    static let defaultMaxMemoryCost = 64 * 1024 * 1024
+    static let defaultMaxDiskBytes: Int64 = 200 * 1024 * 1024
+    #endif
+
     private let memoryCache = NSCache<NSString, NSData>()
     private let appGroupCacheDirectoryURL: URL?
+    private let maxDiskBytes: Int64
+    private let pruneIntervalWrites: Int
+    private let writeLock = NSLock()
+    private var writesSincePrune = 0
 
     init(
         appGroupCacheDirectoryURL: URL?,
-        maxMemoryCost: Int = 64 * 1024 * 1024
+        maxMemoryCost: Int = ImmichFileProviderThumbnailCache.defaultMaxMemoryCost,
+        maxDiskBytes: Int64 = ImmichFileProviderThumbnailCache.defaultMaxDiskBytes,
+        pruneIntervalWrites: Int = 50
     ) {
         self.appGroupCacheDirectoryURL = appGroupCacheDirectoryURL
+        self.maxDiskBytes = maxDiskBytes
+        self.pruneIntervalWrites = max(1, pruneIntervalWrites)
         self.memoryCache.totalCostLimit = maxMemoryCost
     }
 
@@ -1232,6 +1259,48 @@ final class ImmichFileProviderThumbnailCache: @unchecked Sendable {
         values.isExcludedFromBackup = true
         var mutableURL = diskURL
         try? mutableURL.setResourceValues(values)
+
+        let shouldPrune: Bool = {
+            writeLock.lock()
+            defer { writeLock.unlock() }
+            writesSincePrune += 1
+            if writesSincePrune >= pruneIntervalWrites {
+                writesSincePrune = 0
+                return true
+            }
+            return false
+        }()
+        if shouldPrune {
+            pruneDiskCacheIfNeeded()
+        }
+    }
+
+    func pruneDiskCacheIfNeeded() {
+        guard maxDiskBytes > 0, let dir = appGroupCacheDirectoryURL else { return }
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        var files: [(url: URL, size: Int64, mtime: Date)] = []
+        var totalSize: Int64 = 0
+        for url in urls where url.pathExtension == "img" {
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let size = Int64(values?.fileSize ?? 0)
+            let mtime = values?.contentModificationDate ?? .distantPast
+            files.append((url: url, size: size, mtime: mtime))
+            totalSize += size
+        }
+
+        guard totalSize > maxDiskBytes else { return }
+        files.sort { $0.mtime < $1.mtime }
+        for file in files {
+            guard totalSize > maxDiskBytes else { break }
+            try? fm.removeItem(at: file.url)
+            totalSize -= file.size
+        }
     }
 
     static func nukeCacheFilename(for urlString: String) -> String {

@@ -105,6 +105,7 @@ final class SmartAlbumMirrorService {
 
         // Sequential — server searches are already paginated and bursty enough
         for album in mirrored {
+            if Task.isCancelled { break }
             await sync(album: album, allAssets: allAssets,
                        personAssetIdsByPerson: personAssetIdsByPerson,
                        poolIsComplete: poolIsComplete,
@@ -166,9 +167,11 @@ final class SmartAlbumMirrorService {
 
             // 5. Apply in batches
             for chunk in toAdd.chunked(into: batchSize) {
+                try Task.checkCancellation()
                 try await apiClient.addAssetsToAlbum(albumId: mirrorAlbumId, assetIds: chunk)
             }
             for chunk in toRemove.chunked(into: batchSize) {
+                try Task.checkCancellation()
                 try await apiClient.removeAssetsFromAlbum(albumId: mirrorAlbumId, assetIds: chunk)
             }
 
@@ -178,6 +181,10 @@ final class SmartAlbumMirrorService {
             album.mirrorSyncStatus     = .upToDate
             album.mirrorLastError      = nil
 
+        } catch is CancellationError {
+            album.mirrorSyncStatus = .idle
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            album.mirrorSyncStatus = .idle
         } catch {
             album.mirrorSyncStatus = .error
             album.mirrorLastError  = error.localizedDescription
@@ -303,7 +310,15 @@ final class SmartAlbumMirrorService {
                     Teilbestand wäre das Ergebnis zu klein.
                     """)
             }
-            let vollstaendig = gridIndexStore.loadAll()
+            let storeForLoad = gridIndexStore
+            let loadTask = Task.detached(priority: .userInitiated) {
+                storeForLoad.loadAll()
+            }
+            let vollstaendig = await withTaskCancellationHandler {
+                await loadTask.value
+            } onCancel: {
+                loadTask.cancel()
+            }
             guard !vollstaendig.isEmpty else {
                 return .skipped(reason: """
                     Es lag nur ein Teil der Bibliothek vor (\(basePool.count) Fotos), und \
@@ -325,10 +340,15 @@ final class SmartAlbumMirrorService {
             // Wirft, wenn eine serverseitige Auskunft ausfällt: `soll` wäre dann
             // unvollständig und die Differenz gegen `ist` würde Assets auf dem
             // Server löschen, die dort hingehören.
-            let (enrichedPool, resolvedPersonIds, serverConfirmedIds) = try await resolveAllServerRules(
+            let resolved = try await resolveAllServerRules(
                 for: album,
                 basePool: basePool
             )
+            let enrichedPool = resolved.pool
+            let resolvedPersonIds = resolved.personAssetIdsByPerson
+            let resolvedTagIds = resolved.tagAssetIdsByTag
+            let resolvedDescIds = resolved.descriptionAssetIdsByQuery
+            let serverConfirmedIds = resolved.serverConfirmedIds
 
             // 1.5 Welche Assets im Pool haben ungeprüftes EXIF?
             //
@@ -439,17 +459,31 @@ final class SmartAlbumMirrorService {
                 assetIdsInAnyAlbum = set
             }
 
-            // 2. Evaluate rules → desired set
-            let soll = Set(
-                SmartAlbumEvaluator.evaluate(
-                    album,
-                    against: enrichedPool,
-                    personAssetIdsByPerson: resolvedPersonIds,
-                    serverConfirmedIds: serverConfirmedIds,
-                    exifUncheckedIds: exifUncheckedIds,
-                    assetIdsInAnyAlbum: assetIdsInAnyAlbum
-                ).map(\.id)
-            )
+            // 2. Evaluate rules → desired set off-@MainActor
+            let evalRules = album.rules
+            let evalMatchMode = album.matchMode
+            let evalSortOrder = album.sortOrder
+            let evalTask = Task.detached(priority: .userInitiated) {
+                Set(
+                    SmartAlbumEvaluator.evaluate(
+                        rules: evalRules,
+                        matchMode: evalMatchMode,
+                        sortOrder: evalSortOrder,
+                        against: enrichedPool,
+                        personAssetIdsByPerson: resolvedPersonIds,
+                        tagAssetIdsByTag: resolvedTagIds,
+                        descriptionAssetIdsByQuery: resolvedDescIds,
+                        serverConfirmedIds: serverConfirmedIds,
+                        exifUncheckedIds: exifUncheckedIds,
+                        assetIdsInAnyAlbum: assetIdsInAnyAlbum
+                    ).map(\.id)
+                )
+            }
+            let soll = await withTaskCancellationHandler {
+                await evalTask.value
+            } onCancel: {
+                evalTask.cancel()
+            }
 
             return .resolved(soll)
 
@@ -524,6 +558,8 @@ final class SmartAlbumMirrorService {
     func hasLocallyResolvedRule(_ album: SmartAlbum) -> Bool {
         album.rules.contains { entry in
             if case .containsPerson = entry.rule, !entry.isNegated { return false }
+            if case .hasTag = entry.rule, !entry.isNegated { return false }
+            if case .descriptionContains = entry.rule, !entry.isNegated { return false }
             if entry.isNegated { return true }
             return metadataServerFilters(for: entry.rule) == nil
         }
@@ -567,37 +603,56 @@ final class SmartAlbumMirrorService {
         // `resolveTargetIds`).
         case .isInNoAlbum:             return false
         // Kommt vom Server, nicht aus dem Index.
-        case .containsPerson:          return false
+        case .containsPerson, .hasTag, .descriptionContains: return false
         }
+    }
+
+    private struct ServerRuleResolution {
+        var pool: [Asset]
+        var personAssetIdsByPerson: [String: Set<String>]
+        var tagAssetIdsByTag: [String: Set<String>]
+        var descriptionAssetIdsByQuery: [String: Set<String>]
+        var serverConfirmedIds: Set<String>
+    }
+
+    private func fillPoolGaps(
+        from candidateIds: Set<String>,
+        pool: inout [Asset],
+        knownIds: inout Set<String>,
+        label: String
+    ) async {
+        let missing = Array(candidateIds.subtracting(knownIds))
+        guard !missing.isEmpty else { return }
+        let store = gridIndexStore
+        let fromIndex = await Task.detached(priority: .utility) {
+            store.loadVisible(ids: missing)
+        }.value
+        let newAssets = fromIndex.filter { !knownIds.contains($0.id) }
+        pool.append(contentsOf: newAssets)
+        newAssets.forEach { knownIds.insert($0.id) }
+        AppLogger.app.info("SmartAlbumMirror '\(label)': resolved \(newAssets.count)/\(missing.count) gap-fill assets")
     }
 
     // MARK: - Server Rule Resolution
 
     /// Resolves all rules that require server-side data:
     ///  - `containsPerson` → fetches asset IDs per person from the server
+    ///  - `hasTag` → fetches asset IDs per tag from the server
+    ///  - `descriptionContains` → searches description via metadata search API
     ///  - EXIF rules (cameraModel, dateRange, yearIs, …) → metadata search
-    ///
-    /// Returns:
-    ///  - enriched pool (basePool + any missing assets loaded from GridIndexStore)
-    ///  - personAssetIdsByPerson map (for evaluator's AND/OR person logic)
-    ///  - serverConfirmedIds (IDs confirmed by EXIF/metadata server queries)
-    ///
-    /// Wirft, wenn eine dieser Abfragen fehlschlägt. Ein Teilergebnis ist hier
-    /// nicht brauchbar: der Aufrufer bildet daraus die Differenz zum Server-Album
-    /// und würde fehlende IDs als "gehört nicht mehr rein" auffassen.
     private func resolveAllServerRules(
         for album: SmartAlbum,
         basePool: [Asset]
-    ) async throws -> (pool: [Asset], personAssetIdsByPerson: [String: Set<String>], serverConfirmedIds: Set<String>) {
+    ) async throws -> ServerRuleResolution {
 
         var pool = basePool
         var knownIds = Set(basePool.map(\.id))
         var personAssetIdsByPerson: [String: Set<String>] = [:]
+        var tagAssetIdsByTag: [String: Set<String>] = [:]
+        var descriptionAssetIdsByQuery: [String: Set<String>] = [:]
         var serverConfirmedIds: Set<String> = []
 
         // ── 1. Person rules ──────────────────────────────────────────────────
-        // GridIndexStore doesn't store people — we must fetch per-person asset IDs
-        // from the server, then gap-fill missing assets from the index.
         let personIds: [String] = album.rules.compactMap {
             if case .containsPerson(let id, _) = $0.rule { return id }
             return nil
@@ -616,58 +671,69 @@ final class SmartAlbumMirrorService {
                 }
             }
 
-            // Gap-fill: load person assets that aren't in the base pool
             let allPersonIds = personAssetIdsByPerson.values.reduce(into: Set<String>()) { $0.formUnion($1) }
-            let missingPersonIds = Array(allPersonIds.subtracting(knownIds))
+            await fillPoolGaps(from: allPersonIds, pool: &pool, knownIds: &knownIds, label: album.name)
+        }
 
-            if !missingPersonIds.isEmpty {
-                AppLogger.app.info("SmartAlbumMirror '\(album.name)': loading \(missingPersonIds.count) person asset(s) from GridIndexStore")
-                let fromIndex = await Task.detached(priority: .utility) {
-                    GridIndexStore.shared.loadVisible(ids: missingPersonIds)
-                }.value
-                let newAssets = fromIndex.filter { !knownIds.contains($0.id) }
-                pool.append(contentsOf: newAssets)
-                newAssets.forEach { knownIds.insert($0.id) }
-                AppLogger.app.info("SmartAlbumMirror '\(album.name)': resolved \(newAssets.count)/\(missingPersonIds.count) person assets")
+        // ── 1b. Tag rules ────────────────────────────────────────────────────
+        let tagIds: [String] = Array(Set(album.rules.compactMap {
+            if case .hasTag(let id, _) = $0.rule { return id }
+            return nil
+        }))
+        if !tagIds.isEmpty {
+            try await withThrowingTaskGroup(of: (String, [String]).self) { group in
+                for tagId in tagIds {
+                    group.addTask { [apiClient] in
+                        let assets = try await apiClient.getAssetsForTag(tagId)
+                        return (tagId, assets.map(\.id))
+                    }
+                }
+                for try await (tagId, ids) in group {
+                    tagAssetIdsByTag[tagId] = Set(ids)
+                }
             }
+            let allTagAssetIds = tagAssetIdsByTag.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+            await fillPoolGaps(from: allTagAssetIds, pool: &pool, knownIds: &knownIds, label: album.name)
+        }
+
+        // ── 1c. Description contains rules ───────────────────────────────────
+        let descQueries: [String] = Array(Set(album.rules.compactMap {
+            if case .descriptionContains(let text) = $0.rule {
+                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? nil : t
+            }
+            return nil
+        }))
+        for query in descQueries {
+            var filter = SearchFilter()
+            filter.trashedAt = .isNull
+            filter.description = .contains(query)
+            let assets = try await apiClient.searchAllAssets(filter: filter)
+            let ids = Set(assets.map(\.id))
+            descriptionAssetIdsByQuery[query] = ids
+            await fillPoolGaps(from: ids, pool: &pool, knownIds: &knownIds, label: album.name)
         }
 
         // ── 2. EXIF / metadata rules ─────────────────────────────────────────
-        // SyncAssets carry no EXIF → cameraModel etc. can only be resolved via
-        // the server's metadata search API.
-        // Nur cameraModel-Abfragen dürfen den lokalen EXIF-Check bypassen
-        // (SyncAsset trägt kein EXIF). Andere Regeln (isFavorite, dateRange, …)
-        // werden lokal korrekt aufgelöst — ihre IDs dürfen nicht in
-        // serverConfirmedIds landen, sonst entstehen falsch-positive Matches.
         for entry in album.rules {
-            // Negated rules cannot be resolved via server metadata filter (we cannot
-            // ask the server "give me assets that are NOT favorites"). They are handled
-            // locally by SmartAlbumEvaluator which applies the negation flag.
             guard !entry.isNegated else { continue }
             guard let filters = metadataServerFilters(for: entry.rule) else { continue }
             let assets = try await apiClient.searchAllAssets(filter: filters)
             AppLogger.app.info("SmartAlbumMirror '\(album.name)': metadata filter \(entry.rule.displayLabel) → \(assets.count) asset(s)")
             let ids = Set(assets.map(\.id))
-            // Gap-fill: alle geholten IDs in den Pool aufnehmen
-            // Bypass: nur cameraModel-IDs → serverConfirmedIds
             if case .cameraModel = entry.rule {
                 serverConfirmedIds.formUnion(ids)
             }
-            // Wir müssen die IDs trotzdem für Gap-fill verarbeiten → temporär als knownIds-Kandidaten
-            let missingIds = Array(ids.subtracting(knownIds))
-            if !missingIds.isEmpty {
-                let fromIndex = await Task.detached(priority: .utility) {
-                    GridIndexStore.shared.loadVisible(ids: missingIds)
-                }.value
-                let newAssets = fromIndex.filter { !knownIds.contains($0.id) }
-                pool.append(contentsOf: newAssets)
-                newAssets.forEach { knownIds.insert($0.id) }
-            }
+            await fillPoolGaps(from: ids, pool: &pool, knownIds: &knownIds, label: album.name)
         }
 
-
-
-        return (pool, personAssetIdsByPerson, serverConfirmedIds)
+        return ServerRuleResolution(
+            pool: pool,
+            personAssetIdsByPerson: personAssetIdsByPerson,
+            tagAssetIdsByTag: tagAssetIdsByTag,
+            descriptionAssetIdsByQuery: descriptionAssetIdsByQuery,
+            serverConfirmedIds: serverConfirmedIds
+        )
     }
 
     /// Übersetzt eine Einzelregel in den Filter, mit dem der lokale Weg fehlende Assets

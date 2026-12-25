@@ -11,7 +11,7 @@ import SwiftUI
 struct PhoneGridTile: View, Identifiable {
 
     let eintrag: PhoneAlbumGridEintrag
-    var id: String { eintrag.id }
+    nonisolated var id: String { eintrag.id }
 
     private let explicitThumbnailURL: URL?
     private let explicitPipeline: ImagePipeline?

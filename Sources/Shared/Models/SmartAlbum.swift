@@ -76,8 +76,10 @@ enum SmartAlbumRule: Codable, Equatable {
     case monthOfYear(month: Int)     // 1 = Januar … 12 = Dezember
     case yearIs(year: Int)
 
-    // ── Person ───────────────────────────────────────────────
+    // ── Person & Tag ─────────────────────────────────────────
     case containsPerson(id: String, name: String)
+    case hasTag(id: String, value: String)
+    case descriptionContains(String)
 
     // ── Ort ──────────────────────────────────────────────────
     case city(String)
@@ -138,6 +140,10 @@ enum SmartAlbumRule: Codable, Equatable {
             return "Jahr = \(y)"
         case .containsPerson(_, let name):
             return "Person: \(name)"
+        case .hasTag(_, let value):
+            return "Tag: \(value)"
+        case .descriptionContains(let text):
+            return "Beschreibung: \(text)"
         case .city(let c):
             return "Stadt: \(c)"
         case .country(let c):
@@ -181,6 +187,8 @@ enum SmartAlbumRule: Codable, Equatable {
         switch self {
         case .dateRange, .lastXDays, .monthOfYear, .yearIs:   return "calendar"
         case .containsPerson:                      return "person.fill"
+        case .hasTag:                              return "tag.fill"
+        case .descriptionContains:                 return "text.alignleft"
         case .city, .country, .hasLocation:        return "location.fill"
         case .cameraModel:                         return "camera.fill"
         case .fNumberMax:                          return "camera.aperture"

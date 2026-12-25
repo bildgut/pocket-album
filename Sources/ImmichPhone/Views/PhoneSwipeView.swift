@@ -10,6 +10,7 @@ struct PhoneSwipeView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(ConnectionManager.self) private var connection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var modell: PhoneSwipeModell
     @State private var prefetcher: PhoneCoverPrefetcher?
@@ -234,7 +235,7 @@ struct PhoneSwipeView: View {
                 .allowsHitTesting(istOben)
             }
         }
-        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: modell.stapel.first?.id)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85), value: modell.stapel.first?.id)
     }
 
     private var leerzustand: some View {
@@ -281,7 +282,7 @@ struct PhoneSwipeView: View {
                 aktiv: hatKarten
             ) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                withAnimation(.snappy(duration: 0.22)) {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
                     wischeKarte(.links)
                 }
             }
@@ -295,7 +296,7 @@ struct PhoneSwipeView: View {
                     aktiv: !modell.verlauf.isEmpty
                 ) {
                     UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                    withAnimation(.snappy(duration: 0.22)) {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
                         _ = modell.rueckgaengig(
                             apiClient: apiClient,
                             context: modelContext,
@@ -318,7 +319,7 @@ struct PhoneSwipeView: View {
                 aktiv: hatKarten
             ) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                withAnimation(.snappy(duration: 0.22)) {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
                     wischeKarte(.rechts)
                 }
             }

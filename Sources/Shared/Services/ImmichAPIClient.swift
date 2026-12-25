@@ -1,6 +1,6 @@
 import Foundation
 
-final class ImmichAPIClient {
+final class ImmichAPIClient: @unchecked Sendable {
     private let routeLock = NSLock()
     private var _baseURL: URL
     private var _assetBasePath: URL

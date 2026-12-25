@@ -44,6 +44,15 @@ final class SyncStreamClient: Sendable {
         self.session = URLSession.mitSichererWeiterleitung(config)
     }
 
+    deinit {
+        session.invalidateAndCancel()
+    }
+
+    /// Beendet laufende Streams und gibt die interne `URLSession` frei.
+    func invalidate() {
+        session.invalidateAndCancel()
+    }
+
     // MARK: - Public API
 
     /// Streamt den Sync-Endpunkt zeilenweise und verarbeitet in Batches.

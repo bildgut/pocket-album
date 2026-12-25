@@ -77,6 +77,8 @@ enum SmartAlbumServerQuery {
                 var branch = SearchFilter()
                 if case .containsPerson(let id, _) = entry.rule {
                     branch.personIds = entry.isNegated ? .noneOf([id]) : .anyOf([id])
+                } else if case .hasTag(let id, _) = entry.rule {
+                    branch.tagIds = entry.isNegated ? .noneOf([id]) : .anyOf([id])
                 } else {
                     guard let condition = condition(for: entry, catalog: catalog, now: now, calendar: calendar)
                     else { return nil }
@@ -93,12 +95,22 @@ enum SmartAlbumServerQuery {
         var usedFields = Set<String>()
         var withPersons: [String] = []
         var withoutPersons: [String] = []
+        var withTags: [String] = []
+        var withoutTags: [String] = []
         for entry in entries {
             if case .containsPerson(let id, _) = entry.rule {
                 if entry.isNegated {
                     if !withoutPersons.contains(id) { withoutPersons.append(id) }
                 } else {
                     if !withPersons.contains(id) { withPersons.append(id) }
+                }
+                continue
+            }
+            if case .hasTag(let id, _) = entry.rule {
+                if entry.isNegated {
+                    if !withoutTags.contains(id) { withoutTags.append(id) }
+                } else {
+                    if !withTags.contains(id) { withTags.append(id) }
                 }
                 continue
             }
@@ -111,6 +123,12 @@ enum SmartAlbumServerQuery {
             result.personIds = SearchIds(
                 all: withPersons.isEmpty ? nil : withPersons,
                 none: withoutPersons.isEmpty ? nil : withoutPersons
+            )
+        }
+        if !withTags.isEmpty || !withoutTags.isEmpty {
+            result.tagIds = SearchIds(
+                all: withTags.isEmpty ? nil : withTags,
+                none: withoutTags.isEmpty ? nil : withoutTags
             )
         }
         return result
@@ -128,9 +146,9 @@ enum SmartAlbumServerQuery {
     /// als „geht auf den Server" durchzurutschen.
     private static func support(for entry: SmartAlbumRuleEntry) -> Support? {
         switch entry.rule {
-        case .containsPerson, .isFavorite, .assetTypeIs:
+        case .containsPerson, .hasTag, .isFavorite, .assetTypeIs:
             return .plain
-        case .dateRange, .lastXDays, .yearIs, .fileExtensionIs, .fileSizeMaxKB:
+        case .dateRange, .lastXDays, .yearIs, .fileExtensionIs, .fileSizeMaxKB, .descriptionContains:
             return entry.isNegated ? nil : .plain
         case .country:
             return entry.isNegated ? nil : .needs(.country)
@@ -211,7 +229,12 @@ enum SmartAlbumServerQuery {
             guard !values.isEmpty else { return nil }
             return Condition(field: "model") { $0.model = .oneOf(values) }
 
-        case .containsPerson, .monthOfYear, .hasLocation, .hasNoLocation, .fNumberMax,
+        case .descriptionContains(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            return Condition(field: "description") { $0.description = .contains(trimmed) }
+
+        case .containsPerson, .hasTag, .monthOfYear, .hasLocation, .hasNoLocation, .fNumberMax,
              .isoMin, .hasNoCameraInfo, .isRAW, .isScreenshot, .isPanorama, .isStacked,
              .isWebOrMessenger, .isInNoAlbum:
             return nil

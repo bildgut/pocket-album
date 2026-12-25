@@ -202,7 +202,18 @@ enum FarbCube {
             if eintraege.count > 4 { eintraege.removeFirst() }
             return frisch
         }
+
+        func clear() {
+            lock.lock()
+            eintraege.removeAll()
+            lock.unlock()
+        }
     }
 
     private static let cache = Cache()
+
+    /// Leert den Farb-LUT-Cache (z. B. bei iOS Memory Warnings).
+    static func clearCache() {
+        cache.clear()
+    }
 }

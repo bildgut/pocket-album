@@ -55,7 +55,7 @@ enum AppEnvironment {
     /// - Normaler Start: `.standard`.
     /// - Test-Host: eine prozess-eigene Suite — parallele Test-Hosts sehen sich
     ///   dadurch auch nicht gegenseitig.
-    static let defaults: UserDefaults = {
+    nonisolated(unsafe) static let defaults: UserDefaults = {
         guard isRunningTests else { return .standard }
         let suiteName = "ImmichMacTests-\(ProcessInfo.processInfo.processIdentifier)"
         // Kein `?? .standard`-Fallback: Genau das wäre die Domain, vor der dieser ganze

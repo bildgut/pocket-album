@@ -280,7 +280,7 @@ actor LocalFileCacheManager {
         guard let asset = try? bgContext.fetch(descriptor).first else { return }
 
         guard !asset.isTrashed, asset.localFilePath == nil else { return }
-        guard forceBypassWindow || isWithinWindow(asset: asset, cacheDays: cacheDays) else { return }
+        guard forceBypassWindow || isWithinWindow(createdDate: asset.createdDate, cacheDays: cacheDays) else { return }
         if !forceBypassWindow && asset.isVideo,
            let durationStr = asset.duration,
            let durationSecs = parseDurationSeconds(durationStr),
@@ -332,12 +332,10 @@ actor LocalFileCacheManager {
         }
     }
 
-    private static let isoLock = NSLock()
-    private static let sharedISOFormatter = ISO8601DateFormatter()
+    private static let isoStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
 
     private static func isoString(from date: Date) -> String {
-        isoLock.lock(); defer { isoLock.unlock() }
-        return sharedISOFormatter.string(from: date)
+        isoStyle.format(date)
     }
 
     /// Download all pending assets within the cache window (background pass after sync).
@@ -652,7 +650,11 @@ actor LocalFileCacheManager {
 
     /// Check if an asset's creation date falls within the cache window.
     nonisolated func isWithinWindow(asset: CachedAsset, cacheDays: Int) -> Bool {
-        guard cacheDays > 0, let createdDate = asset.createdDate else { return false }
+        isWithinWindow(createdDate: asset.createdDate, cacheDays: cacheDays)
+    }
+
+    nonisolated func isWithinWindow(createdDate: Date?, cacheDays: Int) -> Bool {
+        guard cacheDays > 0, let createdDate else { return false }
         let cutoff = Calendar.current.date(byAdding: .day, value: -cacheDays, to: Date()) ?? Date()
         return createdDate >= cutoff
     }

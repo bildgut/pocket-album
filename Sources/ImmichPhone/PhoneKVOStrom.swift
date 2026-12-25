@@ -1,5 +1,9 @@
 import Foundation
 
+private struct KVOKeyPathBox<Objekt, Wert>: @unchecked Sendable {
+    let value: KeyPath<Objekt, Wert>
+}
+
 /// Ein `AsyncStream` über eine KVO-beobachtbare Eigenschaft.
 ///
 /// **Warum es das gibt: `publisher(for:).values` verliert Werte.** Genau so
@@ -55,8 +59,9 @@ enum PhoneKVOStrom {
             // `AVPlayer` eine interne Warteschlange). Der gelesene Wert kann
             // damit schon der nächste sein — für einen Zustand, bei dem nur der
             // jeweils letzte zählt, ist das richtig herum.
+            let pfadBox = KVOKeyPathBox(value: pfad)
             let beobachtung = objekt.observe(pfad, options: [.initial, .new]) { objekt, _ in
-                fortsetzung.yield(objekt[keyPath: pfad])
+                fortsetzung.yield(objekt[keyPath: pfadBox.value])
             }
             // Läuft auch beim Abbrechen des verbrauchenden `Task`s — das ist
             // der ganze Grund für die Verpackung.

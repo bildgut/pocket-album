@@ -9,9 +9,9 @@ import UIKit
 /// Dateien oder hängende Sockets hinterlässt.
 @MainActor
 final class PhoneHintergrundLebensdauer {
-    typealias TaskStarter = (_ name: String, _ expirationHandler: (() -> Void)?) -> UIBackgroundTaskIdentifier
+    typealias TaskStarter = (_ name: String, _ expirationHandler: (@Sendable () -> Void)?) -> UIBackgroundTaskIdentifier
     typealias TaskEnder = (UIBackgroundTaskIdentifier) -> Void
-    typealias Abbrecher = () async -> Void
+    typealias Abbrecher = @Sendable () async -> Void
 
     private let startTask: TaskStarter
     private let endTask: TaskEnder
@@ -21,22 +21,22 @@ final class PhoneHintergrundLebensdauer {
     private(set) var imHintergrund: Bool = false
 
     init(
-        startTask: @escaping TaskStarter = { name, handler in
+        startTask: TaskStarter? = nil,
+        endTask: TaskEnder? = nil,
+        abbrechen: Abbrecher? = nil
+    ) {
+        self.startTask = startTask ?? { name, handler in
             UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: handler)
-        },
-        endTask: @escaping TaskEnder = { id in
+        }
+        self.endTask = endTask ?? { id in
             UIApplication.shared.endBackgroundTask(id)
-        },
-        abbrechen: @escaping Abbrecher = {
+        }
+        self.abbrechen = abbrechen ?? {
             await OfflineDownloadManager.shared.cancel(grund: "Hintergrundzeit abgelaufen (~30 s nach Sperre/App-Wechsel)")
             await MainActor.run {
                 PhoneImportFortschritt.shared.abbrechen()
             }
         }
-    ) {
-        self.startTask = startTask
-        self.endTask = endTask
-        self.abbrechen = abbrechen
     }
 
     /// Wird gerufen, wenn sich der App-Zustand (Vordergrund/Hintergrund) ändert.

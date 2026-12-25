@@ -1,4 +1,4 @@
-import FileProvider
+@preconcurrency import FileProvider
 import Foundation
 import os
 
@@ -17,12 +17,12 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
         self.apiClient = .shared
         self.cache = .shared
         self.nameStore = .shared
-        let managerDomain = domain
+        let managerDomainBox = FPUncheckedSendable(value: domain)
         self.uploadCoordinator = ImmichFileProviderUploadCoordinator(
             uploader: ImmichFileProviderAPIClient.shared,
             cache: ImmichFileProviderMetadataCache.shared,
             signalContainer: { identifier in
-                guard let manager = NSFileProviderManager(for: managerDomain) else { return }
+                guard let manager = NSFileProviderManager(for: managerDomainBox.value) else { return }
                 try? await manager.signalEnumerator(for: identifier)
             }
         )
@@ -57,6 +57,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
 
         let progress = Progress(totalUnitCount: 1)
         let guardOnce = OnceGate()
+        let completionBox = FPUncheckedSendable(value: completionHandler)
 
         let task = Task {
             do {
@@ -65,7 +66,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
                    let rootMeta = ImmichProviderItemBuilder.staticMetadata(for: .root, uploadEnabled: syncState.uploadEnabled) {
                     guardOnce.run {
                         progress.completedUnitCount = 1
-                        completionHandler(ImmichFileProviderItem(metadata: rootMeta, webLinksEnabled: syncState.webLinksEnabled), nil)
+                        completionBox.value(ImmichFileProviderItem(metadata: rootMeta, webLinksEnabled: syncState.webLinksEnabled), nil)
                     }
                     return
                 }
@@ -76,21 +77,21 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
                     }
                     guardOnce.run {
                         progress.completedUnitCount = 1
-                        completionHandler(ImmichFileProviderItem(metadata: uploadMeta, webLinksEnabled: syncState.webLinksEnabled), nil)
+                        completionBox.value(ImmichFileProviderItem(metadata: uploadMeta, webLinksEnabled: syncState.webLinksEnabled), nil)
                     }
                     return
                 }
                 if let uploadMeta = uploadCoordinator.itemMetadata(for: parsed) {
                     guardOnce.run {
                         progress.completedUnitCount = 1
-                        completionHandler(ImmichFileProviderItem(metadata: uploadMeta, webLinksEnabled: syncState.webLinksEnabled), nil)
+                        completionBox.value(ImmichFileProviderItem(metadata: uploadMeta, webLinksEnabled: syncState.webLinksEnabled), nil)
                     }
                     return
                 }
                 if let cached = cache.item(for: identifier.rawValue) {
                     guardOnce.run {
                         progress.completedUnitCount = 1
-                        completionHandler(ImmichFileProviderItem(metadata: cached, webLinksEnabled: syncState.webLinksEnabled), nil)
+                        completionBox.value(ImmichFileProviderItem(metadata: cached, webLinksEnabled: syncState.webLinksEnabled), nil)
                     }
                     return
                 }
@@ -102,12 +103,12 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
                 cache.store(metadata)
                 guardOnce.run {
                     progress.completedUnitCount = 1
-                    completionHandler(ImmichFileProviderItem(metadata: metadata, webLinksEnabled: syncState.webLinksEnabled), nil)
+                    completionBox.value(ImmichFileProviderItem(metadata: metadata, webLinksEnabled: syncState.webLinksEnabled), nil)
                 }
             } catch {
                 let mapped = ImmichFPErrorMapper.map(error)
                 guardOnce.run {
-                    completionHandler(nil, mapped)
+                    completionBox.value(nil, mapped)
                 }
             }
         }
@@ -115,7 +116,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
         progress.cancellationHandler = {
             task.cancel()
             guardOnce.run {
-                completionHandler(nil, NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+                completionBox.value(nil, NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
             }
         }
 
@@ -230,6 +231,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
 
         let progress = Progress(totalUnitCount: 100)
         let guardOnce = OnceGate()
+        let completionBox = FPUncheckedSendable(value: completionHandler)
 
         let task = Task {
             do {
@@ -271,7 +273,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
 
                 guardOnce.run {
                     progress.completedUnitCount = 100
-                    completionHandler(
+                    completionBox.value(
                         tempFileURL,
                         ImmichFileProviderItem(metadata: updatedMetadata, webLinksEnabled: syncState.webLinksEnabled),
                         nil
@@ -281,7 +283,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
                 let mapped = ImmichFPErrorMapper.map(error)
                 Self.logger.error("fetchContents fehlgeschlagen für \(assetId, privacy: .public): \(mapped.localizedDescription, privacy: .public)")
                 guardOnce.run {
-                    completionHandler(nil, nil, mapped)
+                    completionBox.value(nil, nil, mapped)
                 }
             }
         }
@@ -289,7 +291,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
         progress.cancellationHandler = {
             task.cancel()
             guardOnce.run {
-                completionHandler(nil, nil, NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+                completionBox.value(nil, nil, NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
             }
         }
 
@@ -307,6 +309,8 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
         let progress = Progress(totalUnitCount: Int64(max(itemIdentifiers.count, 1)))
         let guardOnce = OnceGate()
         let usePreview = max(size.width, size.height) > 768
+        let perThumbBox = FPUncheckedSendable(value: perThumbnailCompletionHandler)
+        let completionBox = FPUncheckedSendable(value: completionHandler)
 
         let task = Task {
             await withTaskGroup(of: Void.self) { group in
@@ -316,21 +320,21 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
                 func enqueue(_ identifier: NSFileProviderItemIdentifier) {
                     group.addTask {
                         guard case .asset(_, let assetId) = ImmichFPIdentifier(itemIdentifier: identifier) else {
-                            perThumbnailCompletionHandler(identifier, nil, nil)
+                            perThumbBox.value(identifier, nil, nil)
                             return
                         }
                         do {
                             try Task.checkCancellation()
                             let data = try await self.apiClient.fetchThumbnailData(assetId: assetId, preview: usePreview)
-                            perThumbnailCompletionHandler(identifier, data, nil)
+                            perThumbBox.value(identifier, data, nil)
                         } catch is CancellationError {
-                            perThumbnailCompletionHandler(
+                            perThumbBox.value(
                                 identifier,
                                 nil,
                                 NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)
                             )
                         } catch {
-                            perThumbnailCompletionHandler(identifier, nil, ImmichFPErrorMapper.map(error))
+                            perThumbBox.value(identifier, nil, ImmichFPErrorMapper.map(error))
                         }
                     }
                 }
@@ -350,14 +354,14 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
             }
 
             guardOnce.run {
-                completionHandler(Task.isCancelled ? NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError) : nil)
+                completionBox.value(Task.isCancelled ? NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError) : nil)
             }
         }
 
         progress.cancellationHandler = {
             task.cancel()
             guardOnce.run {
-                completionHandler(NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+                completionBox.value(NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
             }
         }
 
@@ -385,12 +389,14 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
         let cache = self.cache
         let nameStore = self.nameStore
         let uploadCoordinator = self.uploadCoordinator
+        let itemTemplateBox = FPUncheckedSendable(value: itemTemplate)
+        let completionBox = FPUncheckedSendable(value: completionHandler)
 
         let task = Task {
             do {
                 let syncState = await apiClient.currentSyncState()
                 let metadata = try await uploadCoordinator.createItem(
-                    basedOn: itemTemplate,
+                    basedOn: itemTemplateBox.value,
                     contents: url,
                     options: options,
                     existingChildrenProvider: { parentRaw in
@@ -406,7 +412,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
                 )
                 guardOnce.run {
                     progress.completedUnitCount = 1
-                    completionHandler(
+                    completionBox.value(
                         ImmichFileProviderItem(metadata: metadata, webLinksEnabled: syncState.webLinksEnabled),
                         [],
                         false,
@@ -416,7 +422,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
             } catch {
                 let mapped = ImmichFPErrorMapper.map(error)
                 guardOnce.run {
-                    completionHandler(nil, [], false, mapped)
+                    completionBox.value(nil, [], false, mapped)
                 }
             }
         }
@@ -424,7 +430,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
         progress.cancellationHandler = {
             task.cancel()
             guardOnce.run {
-                completionHandler(nil, [], false, NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+                completionBox.value(nil, [], false, NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
             }
         }
         return progress
@@ -441,18 +447,20 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
     ) -> Progress {
         let progress = Progress(totalUnitCount: 1)
         let guardOnce = OnceGate()
+        let itemBox = FPUncheckedSendable(value: item)
+        let completionBox = FPUncheckedSendable(value: completionHandler)
 
         let task = Task {
             do {
                 let syncState = await apiClient.currentSyncState()
                 let current = try uploadCoordinator.modifyItem(
-                    item,
+                    itemBox.value,
                     changedFields: changedFields,
                     uploadEnabled: syncState.uploadEnabled
                 )
                 guardOnce.run {
                     progress.completedUnitCount = 1
-                    completionHandler(
+                    completionBox.value(
                         ImmichFileProviderItem(metadata: current, webLinksEnabled: syncState.webLinksEnabled),
                         [],
                         false,
@@ -462,7 +470,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
             } catch {
                 let mapped = ImmichFPErrorMapper.map(error)
                 guardOnce.run {
-                    completionHandler(nil, [], false, mapped)
+                    completionBox.value(nil, [], false, mapped)
                 }
             }
         }
@@ -470,7 +478,7 @@ final class ImmichFileProviderExtension: NSObject, NSFileProviderReplicatedExten
         progress.cancellationHandler = {
             task.cancel()
             guardOnce.run {
-                completionHandler(nil, [], false, NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+                completionBox.value(nil, [], false, NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
             }
         }
         return progress

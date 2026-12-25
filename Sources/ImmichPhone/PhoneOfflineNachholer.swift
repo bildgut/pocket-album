@@ -32,6 +32,7 @@ struct PhoneOfflineNachholer: ViewModifier {
                 if offline {
                     nachholTask?.cancel()
                     nachholTask = nil
+                    thumbnails.stop()
                     Task { await OfflineDownloadManager.shared.cancel(grund: "Offline") }
                 }
             }
@@ -40,6 +41,7 @@ struct PhoneOfflineNachholer: ViewModifier {
                 if neu == .background {
                     nachholTask?.cancel()
                     nachholTask = nil
+                    thumbnails.stop()
                     PhoneHintergrundDienst.shared.planeNaechsteLaeufe()
                 }
                 lebensdauer.phasenWechsel(
@@ -62,6 +64,7 @@ struct PhoneOfflineNachholer: ViewModifier {
             .onDisappear {
                 nachholTask?.cancel()
                 nachholTask = nil
+                thumbnails.stop()
             }
     }
 

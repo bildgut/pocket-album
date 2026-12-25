@@ -20,25 +20,28 @@ public enum FilmFrameStyle: String, Codable, Hashable, Sendable, CaseIterable {
 
     /// Berechnet die Gesamtmaße der Leinwand inklusive Rahmen
     public func canvasSize(for contentSize: CGSize) -> CGSize {
+        let minDim = min(contentSize.width, contentSize.height)
         switch self {
         case .none:
             return contentSize
         case .sprocket35mm:
-            // Oben und unten jeweils 16 % Höhe für Perforationsleiste
-            let borderY = contentSize.height * 0.16
-            let borderX = contentSize.width * 0.04
+            // Proportionale Perforationsleiste oben/unten aus der kleineren Kante,
+            // damit Hoch- und Querformat authentische 35mm-Proportionen behalten.
+            let borderY = max(24, round(minDim * 0.145))
+            let borderX = max(10, round(minDim * 0.045))
             return CGSize(width: contentSize.width + borderX * 2, height: contentSize.height + borderY * 2)
         case .polaroid:
-            // Oben/Links/Rechts 6 %, Unten 24 % (typischer Sofortbild-Fuß)
+            // Oben/Links/Rechts 6 %, Unten 22 % (typischer Sofortbild-Fuß)
             let borderSide = contentSize.width * 0.06
             let borderTop = contentSize.height * 0.06
             let borderBottom = contentSize.height * 0.22
             return CGSize(width: contentSize.width + borderSide * 2, height: contentSize.height + borderTop + borderBottom)
         case .mediumFormat6x6:
-            // Quadratischer Rahmen um das Bild mit 8 % Rand
-            let maxDim = max(contentSize.width, contentSize.height)
-            let margin = maxDim * 0.08
-            return CGSize(width: maxDim + margin * 2, height: maxDim + margin * 2)
+            // Enger, authentischer 120-Filmträger-Rahmen um das echte Seitenverhältnis
+            // (ohne übergroße leere 1:1-Box bei Hochkant- oder Querformat-Aufnahmen).
+            let borderX = max(18, round(minDim * 0.075))
+            let borderY = max(22, round(minDim * 0.095))
+            return CGSize(width: contentSize.width + borderX * 2, height: contentSize.height + borderY * 2)
         }
     }
 }

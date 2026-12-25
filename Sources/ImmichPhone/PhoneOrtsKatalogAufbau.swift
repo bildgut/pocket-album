@@ -55,25 +55,27 @@ enum PhoneOrtsKatalogAufbau {
         // kommen aus deren Fotos; scheitert das, fehlen sie — der Lauf gilt dann als
         // unvollständig und wird beim nächsten Öffnen wiederholt.
         let geteilt = await geteilteOrte(geteilteAlben, apiClient: apiClient)
+        try Task.checkCancellation()
         let zusatzOrte = geteilt ?? [:]
         let namen = PhoneGeteilteOrte.vereint(eigeneNamen, zusatzOrte.keys.sorted())
 
-        let ergebnisse = await withTaskGroup(of: LandErgebnis.self) { gruppe in
+        let ergebnisse = try await withThrowingTaskGroup(of: LandErgebnis.self) { gruppe in
             var gesammelt: [String: LandErgebnis] = [:]
             var laufend = 0
             for name in namen {
-                if laufend == parallel, let fertig = await gruppe.next() {
+                try Task.checkCancellation()
+                if laufend == parallel, let fertig = try await gruppe.next() {
                     gesammelt[fertig.name] = fertig
                     laufend -= 1
                 }
                 let zusatz = zusatzOrte[name]
                 gruppe.addTask {
-                    await land(name, geteilt: zusatz, geteilteAlben: geteilteAlben,
-                               apiClient: apiClient, zaehlen: statistikErlaubt)
+                    try await land(name, geteilt: zusatz, geteilteAlben: geteilteAlben,
+                                   apiClient: apiClient, zaehlen: statistikErlaubt)
                 }
                 laufend += 1
             }
-            for await fertig in gruppe {
+            for try await fertig in gruppe {
                 gesammelt[fertig.name] = fertig
             }
             return gesammelt
@@ -120,6 +122,10 @@ enum PhoneOrtsKatalogAufbau {
             let orte = PhoneGeteilteOrte.aus(assets)
             AppLogger.cache.info("Ortskatalog: \(albumIds.count, privacy: .public) geteilte Alben, \(assets.count, privacy: .public) Fotos, \(orte.count, privacy: .public) Länder")
             return orte
+        } catch is CancellationError {
+            return nil
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            return nil
         } catch {
             AppLogger.cache.error("Ortskatalog: Orte geteilter Alben gescheitert: \(error.localizedDescription, privacy: .public)")
             return nil
@@ -129,7 +135,8 @@ enum PhoneOrtsKatalogAufbau {
     private static func land(
         _ name: String, geteilt: PhoneGeteilteOrte.Land?, geteilteAlben: [String],
         apiClient: ImmichAPIClient, zaehlen: Bool
-    ) async -> LandErgebnis {
+    ) async throws -> LandErgebnis {
+        try Task.checkCancellation()
         // Zählung und jüngstes Foto über eigene Bibliothek und geteilte Alben.
         let filter = PhoneSuchAuswahl.land(name).searchFilter(geteilteAlben: geteilteAlben)
         // Ein 403 auf die Zählung ist kein Ausfall des Landes.
@@ -152,6 +159,10 @@ enum PhoneOrtsKatalogAufbau {
                 staedte: PhoneGeteilteOrte.vereint(try await staedte, geteilt?.staedte ?? []),
                 regionen: PhoneGeteilteOrte.vereint(try await regionen, geteilt?.regionen ?? [])
             ), statistikAbgelehnt: abgelehnt)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
         } catch {
             AppLogger.cache.error("Ortskatalog: \(name, privacy: .public) gescheitert: \(error.localizedDescription, privacy: .public)")
             return LandErgebnis(name: name, land: nil)

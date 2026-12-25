@@ -16,6 +16,7 @@ final class MessagesThumbnailLoader: @unchecked Sendable {
     private let cache: NSCache<NSString, UIImage>
     private let placeholderCache: NSCache<NSString, UIImage>
     private let fetcher: DataFetcher?
+    private var memoryWarningObserver: NSObjectProtocol?
 
     var memoryCostLimit: Int {
         cache.totalCostLimit
@@ -34,6 +35,19 @@ final class MessagesThumbnailLoader: @unchecked Sendable {
         self.placeholderCache = thumbhashCache
 
         self.fetcher = fetcher
+        self.memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.clearCache()
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
     }
 
     func cachedImage(for assetId: String, maxPixelSize: Int) -> UIImage? {

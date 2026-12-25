@@ -130,9 +130,12 @@ private struct PhoneImportErgebnisBanner: View {
             Button(action: onSchliessen) {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.semibold))
+                    .frame(minWidth: 36, minHeight: 36)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
+            .accessibilityLabel(String(localized: "Dismiss"))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -192,6 +195,7 @@ struct PhoneOfflineProgressBannerModifier: ViewModifier {
     var fortschritt: OfflineSyncProgress = .shared
     var importFortschritt: PhoneImportFortschritt = .shared
     @Environment(ConnectionManager.self) private var connection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var art: PhoneStatusLeiste {
         .art(
@@ -225,8 +229,8 @@ struct PhoneOfflineProgressBannerModifier: ViewModifier {
                     }
                 }
             }
-            .animation(.snappy, value: art)
-            .animation(.snappy, value: importFortschritt.letzteZusammenfassung)
+            .animation(reduceMotion ? nil : .snappy, value: art)
+            .animation(reduceMotion ? nil : .snappy, value: importFortschritt.letzteZusammenfassung)
     }
 }
 

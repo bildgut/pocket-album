@@ -123,6 +123,8 @@ final class FavoritesSyncManager {
         var newlyMappedLocalIdentifiers = Set<String>()
 
         if !assets.isEmpty {
+            struct MainActorBox<Value>: @unchecked Sendable { let value: Value }
+            let mappingBox = MainActorBox(value: mappingIndex)
             try? await withThrowingTaskGroup(of: FavProcessResult.self) { group in
                 var iterator = assets.makeIterator()
                 for _ in 0..<self.uploadManager.maxConcurrent {
@@ -131,7 +133,7 @@ final class FavoritesSyncManager {
                             if Task.isCancelled || self.progress.isCancelled { return .error }
                             return await self.processFavoriteAsset(
                                 asset: asset,
-                                mappingIndex: mappingIndex,
+                                mappingIndex: mappingBox.value,
                                 runDir: runDir
                             )
                         }
@@ -157,7 +159,7 @@ final class FavoritesSyncManager {
                             if Task.isCancelled || self.progress.isCancelled { return .error }
                             return await self.processFavoriteAsset(
                                 asset: nextAsset,
-                                mappingIndex: mappingIndex,
+                                mappingIndex: mappingBox.value,
                                 runDir: runDir
                             )
                         }

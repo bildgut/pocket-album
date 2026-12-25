@@ -5,6 +5,7 @@ import Observation
 
 /// Persists recent + pinned searches in UserDefaults.
 /// Recent searches are capped at 15 entries (oldest evicted first).
+@MainActor
 @Observable
 final class SavedSearchesStore {
 
